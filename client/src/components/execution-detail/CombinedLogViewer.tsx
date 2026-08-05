@@ -117,7 +117,7 @@ function StageCommandBlocks({ stage }: { stage: StageCommand }) {
         <div className="muted" style={{ fontSize: 12 }}>（未运行 / 已跳过）</div>
       ) : null}
       {stage.prompt ? (
-        <div className="cmdlog-block">
+        <div className="cmdlog-block cmdlog-block--prompt">
           <div className="cmdlog-block-title">Prompt</div>
           <pre className="cmdlog-pre">{stage.prompt}</pre>
         </div>
