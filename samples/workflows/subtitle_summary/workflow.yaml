@@ -4,9 +4,10 @@ description: |
   输入：subtitle_path（json/ass 字幕文件路径）。
   产物写入 ~/video_summaries/{raw,summary,abstract}/<up>/<title>.md。
 version: "1.0"
-# 执行显示名模板：用字幕文件名作为执行列表中的可辨识名称（而非无意义的执行 id）。
-# basename 过滤器取路径末尾文件名；渲染失败或未设置时客户端回退显示执行 id。
-execution_title: "${{ subtitle_path | basename }}"
+# 执行显示名模板：UP主 + 字幕文件名（去后缀），用作执行列表中的可辨识名称。
+# up_name 是输入参数（创建时即在 context 中），subtitle_path | stem 取文件名去后缀；
+# 渲染失败或未设置时客户端回退显示执行 id。
+execution_title: "${{ up_name }} - ${{ subtitle_path | stem }}"
 inputs:
   - key: subtitle_path
     description: json/ass 字幕文件路径

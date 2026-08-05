@@ -38,6 +38,9 @@ class ContextManager:
         # human-readable execution titles from path inputs, e.g.
         # ${{ subtitle_path | basename }}).
         self._env.filters["basename"] = lambda v: os.path.basename(str(v))
+        # stem: filename without its last extension (basename + drop suffix), e.g.
+        # ${{ subtitle_path | stem }} -> "video1" for "/path/to/video1.json".
+        self._env.filters["stem"] = lambda v: os.path.splitext(os.path.basename(str(v)))[0]
 
     # ------------------------------------------------------------------
     # read / write

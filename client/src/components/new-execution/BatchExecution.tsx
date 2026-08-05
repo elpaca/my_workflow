@@ -70,6 +70,8 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
     const cols = inputs.length ? inputs.map((i) => i.key) : [""];
     setColumns(cols);
     setRows([new Array(cols.length).fill("")]);
+    // 默认全选所有环节（卡片式选择器的初始状态）。
+    setStageRange(detail.stages.map((s) => s.id));
     colWfRef.current = selectedWf;
   }, [selectedWf, wfDetailQ.data]);
 
@@ -186,7 +188,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
       </div>
 
       <div className="form-group">
-        <label>执行环节范围（不勾选则执行全部；勾选需连续）</label>
+        <label>执行环节范围（默认全选；可拖动划选连续范围）</label>
         <StagePicker stages={stages} selected={stageRange} onChange={setStageRange} />
       </div>
 
