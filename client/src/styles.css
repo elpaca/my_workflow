@@ -69,7 +69,7 @@ html, #root { height: 100vh; background: transparent; }
 }
 .btn, a, input, select, textarea, label,
 .nav a, .tab, .card.clickable, .tl-item.clickable, tr.clickable,
-.checkbox-row, .toast, .modal { -webkit-app-region: no-drag; }
+.checkbox-row, .toast, .modal, .icon-btn { -webkit-app-region: no-drag; }
 
 /* sidebar */
 .sidebar {
@@ -184,6 +184,25 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
 .btn.secondary:hover { background: var(--border); }
 .btn.danger { background: var(--red); color: #fff; }
 .btn.sm { padding: 4px 10px; font-size: 12px; }
+
+/* icon-only button（macOS 工具栏风格：透明底，hover 灰底） */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  color: var(--fg);
+  border: none;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background 0.15s;
+  flex-shrink: 0;
+}
+.icon-btn:hover { background: var(--bg-elev2); }
+.icon-btn:active { background: var(--border); }
 
 /* forms */
 .form-group { margin-bottom: 16px; }
@@ -694,11 +713,12 @@ textarea { resize: vertical; min-height: 60px; }
   overflow-y: auto;
 }
 
-/* context 只读表格 - 在 flex 容器内滚动 */
+/* context 只读表格 - 在 flex 容器内滚动；内容换行不出现横向滚动条 */
 .context-table-wrap {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
@@ -710,7 +730,8 @@ textarea { resize: vertical; min-height: 60px; }
   padding: 0;
   background: none;
   border: none;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
   font-size: 12px;
   color: var(--fg);
 }
@@ -735,21 +756,33 @@ textarea { resize: vertical; min-height: 60px; }
   display: flex;
   flex-direction: column;
 }
-.file-content-pre {
+/* 文件内容：行号 + 代码，整体纵向滚动；长行换行不出现横向滚动条 */
+.file-code-view {
   flex: 1;
   min-height: 0;
-  margin: 0;
-  padding: 12px;
+  overflow-y: auto;
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   font-family: "SF Mono", "Menlo", monospace;
   font-size: 12px;
   line-height: 1.6;
+  color: var(--code-fg);
+}
+.file-code-line { display: flex; align-items: flex-start; }
+.file-code-num {
+  flex-shrink: 0;
+  padding: 0 10px;
+  text-align: right;
+  color: var(--fg-dim);
+  user-select: none;
+}
+.file-code-text {
+  flex: 1;
+  min-width: 0;
   white-space: pre-wrap;
   word-break: break-all;
-  overflow-y: auto;
-  color: var(--code-fg);
+  padding-right: 12px;
 }
 
 /* table */
