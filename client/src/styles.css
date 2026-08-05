@@ -489,6 +489,103 @@ textarea { resize: vertical; min-height: 60px; }
   flex-direction: column;
 }
 
+/* 可拖拽分割容器（执行详情页：阶段时间轴 / 下方 tabs 内容）。
+   隐形分隔条：平时透明，hover / 拖拽 / 聚焦时显示 1px 细线。 */
+.resizable-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.resizable-split.vertical {
+  flex-direction: column;
+}
+.resizable-split.horizontal {
+  flex-direction: row;
+}
+.resizable-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+/* 上（首）pane：内容超出时内部滚动 */
+.resizable-pane-first {
+  overflow: auto;
+  flex-grow: 0;
+  flex-shrink: 1;
+}
+.resizable-pane-second {
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+/* 隐形分隔条：hit area 7px，视觉线 1px 居中 */
+.resizable-handle {
+  flex: 0 0 auto;
+  background: transparent;
+  position: relative;
+  z-index: 1;
+  touch-action: none;
+}
+.resizable-handle.vertical {
+  height: 7px;
+  cursor: row-resize;
+}
+.resizable-handle.horizontal {
+  width: 7px;
+  cursor: col-resize;
+}
+.resizable-handle::before {
+  content: "";
+  position: absolute;
+  background: transparent;
+  transition: background 0.15s ease;
+  pointer-events: none;
+}
+.resizable-handle.vertical::before {
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 1px;
+}
+.resizable-handle.horizontal::before {
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+}
+.resizable-handle:hover::before,
+.resizable-handle.dragging::before,
+.resizable-handle:focus-visible::before {
+  background: var(--accent);
+}
+.resizable-handle:focus-visible {
+  outline: none;
+}
+
+/* 阶段 pane / tab pane 内部布局 */
+/* 上 pane 内容用自然高度（flex:0 0 auto 不拉伸不收缩），配合 ResizableSplit 的
+   maxFirst 约束：往下拖到刚好容纳时间轴内容即停止，不产生留白。内容超出 pane
+   高度时由 .resizable-pane-first 的 overflow:auto 滚动。 */
+.exec-stage-pane {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+/* card 是 pane 内唯一元素，去掉全局 .card 的 margin-bottom：避免它被排除在
+   offsetHeight 测量之外导致 maxFirst 偏小（拖到底仍多出 12px / 出滚动条），
+   也让卡片紧贴分隔条而非留 12px 空隙。 */
+.exec-stage-card {
+  margin-bottom: 0;
+}
+.exec-tab-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 /* log viewer - 高度跟随可用空间，不超出窗口；滚动只在内容区内 */
 .log-viewer-root {
   flex: 1;

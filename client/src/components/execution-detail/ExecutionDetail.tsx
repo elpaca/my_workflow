@@ -8,6 +8,8 @@
  *   - running 状态直接读 state.status，不再靠 DOM 选择器猜测。
  *   - tab 状态为本地 React state，切换不触发轮询重渲染。
  *   - 取消/删除用 mutation + 确认框 + toast，替代 alert/confirm。
+ *   - 阶段区与下方 tabs 内容区之间用隐形可拖拽分隔条（ResizableSplit），
+ *     用户可手动调节两者比例。
  */
 import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -27,6 +29,7 @@ import { StageTimeline } from "./StageTimeline";
 import { CombinedLogViewer } from "./CombinedLogViewer";
 import { ContextViewer } from "./ContextViewer";
 import { FileBrowser } from "./FileBrowser";
+import { ResizableSplit } from "./ResizableSplit";
 
 type Tab = "execution" | "context" | "files";
 
@@ -47,6 +50,22 @@ export function ExecutionDetail({ execId }: { execId: string }) {
   const cancelMut = useCancelExecution();
   const deleteMut = useDeleteExecution();
   const resumeMut = useResumeExecution();
+
+  // 测量上 pane 内容（.exec-stage-pane）的自然高度，作为分隔条往下拖的上限
+  // （maxFirst）：拖到刚好容纳时间轴内容即停止，避免下方留白。测量整个 pane
+  // 内容包裹层而非 card 本身，以包含 card 的 margin；.exec-stage-card 已去掉
+  // margin-bottom。内容变化（stage 状态/文案）时 ResizeObserver 重测。
+  const stagePaneRef = useRef<HTMLDivElement>(null);
+  const [stageMaxHeight, setStageMaxHeight] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const el = stagePaneRef.current;
+    if (!el) return;
+    const measure = () => setStageMaxHeight(el.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [data]);
 
   // 自动跟随当前运行环节：默认选中 current_stage，当它切换到下一个环节时自动
   // 把日志切到新环节。仅当用户手动点选了非当前运行环节时停止跟随。
@@ -196,50 +215,63 @@ export function ExecutionDetail({ execId }: { execId: string }) {
             </div>
 
             <h2>阶段</h2>
-            <div className="card mb16">
-              <StageTimeline
-                state={state}
-                resumable={!running}
-                onResume={onResume}
-                onViewStageLog={(sid) => {
-                  // 手动点选非当前运行环节 → 停止自动跟随；点选当前运行环节则保持跟随。
-                  if (state.current_stage !== sid) userPickedRef.current = true;
-                  setStageLog(sid);
-                  setTab("execution");
-                }}
-              />
-            </div>
+            <ResizableSplit
+              direction="vertical"
+              initialRatio={0.4}
+              minFirst={80}
+              maxFirst={stageMaxHeight}
+              minSecond={140}
+              storageKey="my_workflow:exec_detail:split"
+            >
+              <div className="exec-stage-pane" ref={stagePaneRef}>
+                <div className="card exec-stage-card">
+                  <StageTimeline
+                    state={state}
+                    resumable={!running}
+                    onResume={onResume}
+                    onViewStageLog={(sid) => {
+                      // 手动点选非当前运行环节 -> 停止自动跟随；点选当前运行环节则保持跟随。
+                      if (state.current_stage !== sid) userPickedRef.current = true;
+                      setStageLog(sid);
+                      setTab("execution");
+                    }}
+                  />
+                </div>
+              </div>
 
-            <div className="tabs">
-              {TABS.map((t) => (
-                <button
-                  key={t.key}
-                  className={`tab ${tab === t.key ? "active" : ""}`}
-                  onClick={() => setTab(t.key)}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
+              <div className="exec-tab-pane">
+                <div className="tabs">
+                  {TABS.map((t) => (
+                    <button
+                      key={t.key}
+                      className={`tab ${tab === t.key ? "active" : ""}`}
+                      onClick={() => setTab(t.key)}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
 
-            <div className="exec-tab-body">
-              {tab === "execution" &&
-                (stageLog ? (
-                  <div className="log-viewer-wrap">
-                    <CombinedLogViewer
-                      execId={execId}
-                      stageId={stageLog}
-                      stageStatus={
-                        state.stages.find((s) => s.id === stageLog)?.status
-                      }
-                    />
-                  </div>
-                ) : (
-                  <div className="empty" style={{ padding: 24 }}>（暂无阶段）</div>
-                ))}
-              {tab === "context" && <ContextViewer execId={execId} />}
-              {tab === "files" && <FileBrowser execId={execId} />}
-            </div>
+                <div className="exec-tab-body">
+                  {tab === "execution" &&
+                    (stageLog ? (
+                      <div className="log-viewer-wrap">
+                        <CombinedLogViewer
+                          execId={execId}
+                          stageId={stageLog}
+                          stageStatus={
+                            state.stages.find((s) => s.id === stageLog)?.status
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <div className="empty" style={{ padding: 24 }}>（暂无阶段）</div>
+                    ))}
+                  {tab === "context" && <ContextViewer execId={execId} />}
+                  {tab === "files" && <FileBrowser execId={execId} />}
+                </div>
+              </div>
+            </ResizableSplit>
           </div>
         );
       }}
