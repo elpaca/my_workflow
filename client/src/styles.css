@@ -215,16 +215,105 @@ textarea { resize: vertical; min-height: 60px; }
   background: var(--bg-elev2);
 }
 
-/* batch inputs table (批量新建执行) */
-.batch-table-wrap { overflow-x: auto; }
-.batch-table { min-width: 100%; }
-.batch-table th, .batch-table td { vertical-align: middle; }
-.batch-table th { padding-bottom: 10px; }
-.batch-col-head { display: flex; gap: 4px; align-items: center; }
-.batch-col-head input { min-width: 80px; }
-.batch-col-add { width: 1%; white-space: nowrap; text-align: center; }
-.batch-row-del-head { width: 1%; }
-.batch-row-del { width: 1%; text-align: center; }
+/* batch inputs grid (批量新建执行 · Excel 风格) */
+.batch-grid-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  overflow: auto;
+  max-height: 60vh;
+  padding-bottom: 8px;
+}
+.batch-grid {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+  table-layout: auto;
+}
+.batch-grid th,
+.batch-grid td {
+  border: 1px solid var(--border);
+  padding: 0;
+  height: 28px;
+  vertical-align: middle;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+}
+/* 左上角 + 行号槽 */
+.batch-grid .bg-corner { width: 34px; background: var(--bg-elev2); }
+.batch-grid .bg-row-num {
+  width: 34px;
+  text-align: center;
+  color: var(--fg-dim);
+  background: var(--bg-elev2);
+  position: relative;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.batch-grid .bg-row-idx { line-height: 28px; }
+.batch-grid .bg-row-del {
+  position: absolute; inset: 0;
+  display: none;
+  align-items: center; justify-content: center;
+  background: var(--bg-elev2); color: var(--red);
+  font-size: 15px; line-height: 1; border: none; cursor: pointer;
+}
+.batch-grid tr:hover .bg-row-num .bg-row-del { display: flex; }
+.batch-grid tr:hover .bg-row-num .bg-row-idx { display: none; }
+/* 列头 */
+.batch-grid .bg-col-head { background: var(--bg-elev2); position: relative; }
+.batch-grid .bg-col-head input {
+  width: 100%; height: 100%;
+  padding: 2px 8px;
+  border: none; background: transparent;
+  font-size: 12px; font-weight: 600; color: var(--fg);
+}
+.batch-grid .bg-col-head input:focus { outline: none; }
+.batch-grid .bg-col-del {
+  position: absolute; top: 3px; right: 3px;
+  width: 16px; height: 16px; padding: 0;
+  border: none; border-radius: 4px;
+  background: transparent; color: var(--fg-dim);
+  font-size: 13px; line-height: 1; cursor: pointer;
+  display: none;
+}
+.batch-grid .bg-col-head:hover .bg-col-del { display: block; }
+.batch-grid .bg-col-del:hover { background: var(--red); color: #fff; }
+/* 新增列格 */
+.batch-grid .bg-col-add { width: 34px; text-align: center; background: var(--bg-elev2); }
+.batch-grid .bg-add-btn {
+  width: 100%; height: 100%;
+  border: none; background: transparent;
+  color: var(--accent); font-size: 16px; cursor: pointer;
+}
+.batch-grid .bg-add-btn:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* 单元格 */
+.batch-grid .bg-cell { position: relative; }
+.batch-grid .bg-cell input {
+  width: 100%; height: 100%;
+  padding: 2px 6px;
+  border: none; background: transparent;
+  font-size: 12px; color: var(--fg); font-family: inherit;
+}
+.batch-grid .bg-cell input:focus { outline: none; }
+.batch-grid .bg-cell.sel { box-shadow: inset 0 0 0 2px var(--accent); }
+.batch-grid .bg-cell.drag-over {
+  box-shadow: inset 0 0 0 2px var(--green);
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+}
+.batch-grid .bg-cell.fill {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+/* 填充柄（选中格右下角） */
+.batch-grid .bg-fill-handle {
+  position: absolute; right: -1px; bottom: -1px;
+  width: 8px; height: 8px;
+  background: var(--accent);
+  border: 1px solid var(--bg-elev);
+  cursor: crosshair;
+  z-index: 6;
+}
 
 /* stage list */
 .stage-list { list-style: none; }

@@ -1,19 +1,58 @@
 /**
- * BatchInputsTable.tsx - 批量执行输入参数表格编辑器。
+ * BatchInputsTable.tsx - 批量执行输入参数表格编辑器（Excel 风格）。
  *
  * 列 = 输入参数 key（可增删），行 = 一次执行。
- * 支持拖入多个文件：在指针所在列追加多行（一文件一行），路径填入该列--
- * 适合「一批字幕文件 -> 一批执行」的场景。
+ *
+ * 交互：
+ * - 紧凑网格 + 行号槽 + 单元格选中高亮（类 Excel）。
+ * - 拖入多个文件至「某个单元格」：该格填第一个文件，其余文件在其下
+ *   自动扩展成多行（路径填入同一列）--适合「一批字幕文件 -> 一批执行」。
+ * - 填充柄（选中单元格右下角小方块）：拖动可把源值向下/上填充到划过
+ *   的行；双击则填充到表格最末有数据的行。纯数字按 +1 递增，文本则复制。
+ * - Enter 跳到下一行（末行自动新增）。
  *
  * 受控组件：columns / rows 由父组件持有，便于提交时收集。
  */
-import { useRef, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
 interface Props {
   columns: string[];
   rows: string[][];
   onColumnsChange: (columns: string[]) => void;
   onRowsChange: (rows: string[][]) => void;
+}
+
+interface CellPos {
+  row: number;
+  col: number;
+}
+interface FillDrag {
+  startRow: number;
+  col: number;
+  endRow: number;
+}
+
+/** 把行补齐 / 截断到指定列数（不修改原数组）。 */
+function padRow(r: string[], len: number): string[] {
+  const copy = [...r];
+  while (copy.length < len) copy.push("");
+  return copy.slice(0, len);
+}
+
+/** 填充值：纯整数按行偏移递增，其余原样复制（贴近 Excel 单格填充）。 */
+function fillValue(src: string, offset: number): string {
+  if (/^-?\d+$/.test(src)) {
+    const n = parseInt(src, 10);
+    return String(n + offset);
+  }
+  return src;
 }
 
 function resolveDroppedPath(file: File): string {
@@ -33,14 +72,48 @@ export function BatchInputsTable({
   onColumnsChange,
   onRowsChange,
 }: Props) {
-  const dragColRef = useRef<number | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  // 选中单元格（聚焦即选中，失焦不清除，便于点填充柄）
+  const [selected, setSelected] = useState<CellPos | null>(null);
+  // 文件拖入悬停高亮
+  const [dragOver, setDragOver] = useState<CellPos | null>(null);
+  // 填充柄拖动状态（state 仅用于渲染高亮；ref 供 document 监听器读取）
+  const [fillDrag, setFillDrag] = useState<FillDrag | null>(null);
+  const fillDragRef = useRef<FillDrag | null>(null);
+  // Enter 末行新增后，待聚焦的目标格
+  const pendingFocusRef = useRef<CellPos | null>(null);
 
-  /** 把行补齐 / 截断到 columns 长度（渲染与编辑时用，不修改原数组）。 */
-  const pad = (r: string[]): string[] => {
-    const copy = [...r];
-    while (copy.length < columns.length) copy.push("");
-    return copy.slice(0, columns.length);
-  };
+  // 让 document 监听器能读到最新值（监听器用 useCallback 固定身份）
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const columnsRef = useRef(columns);
+  columnsRef.current = columns;
+
+  const pad = (r: string[]) => padRow(r, columns.length);
+
+  /** 选中格若越界视为无。 */
+  const sel: CellPos | null =
+    selected && selected.row < rows.length && selected.col < columns.length
+      ? selected
+      : null;
+
+  const focusCell = useCallback((r: number, c: number) => {
+    const tbl = tableRef.current;
+    if (!tbl) return;
+    const inp = tbl.querySelector<HTMLInputElement>(
+      `td[data-row="${r}"][data-col="${c}"] input`,
+    );
+    inp?.focus();
+    inp?.select();
+  }, []);
+
+  // 待聚焦：rows 变更后（如末行 Enter 新增）聚焦目标格
+  useEffect(() => {
+    const p = pendingFocusRef.current;
+    if (!p) return;
+    pendingFocusRef.current = null;
+    focusCell(p.row, p.col);
+  }, [rows, focusCell]);
 
   const updateCell = (rowIdx: number, colIdx: number, val: string) => {
     onRowsChange(
@@ -75,12 +148,8 @@ export function BatchInputsTable({
     onRowsChange(rows.filter((_, i) => i !== rowIdx));
   };
 
-  // 拖入多个文件 -> 在指针所在列追加多行（一文件一行），路径填入该列。
-  const onDrop = (e: DragEvent) => {
-    if (!e.dataTransfer.types.includes("Files")) return;
-    e.preventDefault();
-    const files = e.dataTransfer.files;
-    if (!files || !files.length) return;
+  // ---- 文件拖入：填入目标格 + 其下扩展多行 ----
+  const dropFilesAt = (rowIdx: number, colIdx: number, files: FileList) => {
     const paths: string[] = [];
     for (let k = 0; k < files.length; k++) {
       const f = files[k];
@@ -89,86 +158,279 @@ export function BatchInputsTable({
       if (p) paths.push(p);
     }
     if (!paths.length) return;
-    const colIdx = dragColRef.current ?? 0;
-    const targetCol = Math.max(0, Math.min(colIdx, columns.length - 1));
-    const newRows = [...rows];
-    for (const p of paths) {
-      const r = new Array(columns.length).fill("");
-      r[targetCol] = p;
-      newRows.push(r);
+    const cols = columnsRef.current;
+    const len = cols.length;
+    let newRows = rowsRef.current.map((r) => padRow(r, len));
+    while (newRows.length <= rowIdx) {
+      newRows.push(new Array(len).fill(""));
     }
+    // 第一个文件填入目标格
+    newRows[rowIdx] = newRows[rowIdx]!.map((c, j) =>
+      j === colIdx ? paths[0]! : c,
+    );
+    // 其余文件在其下插入新行（同列填路径）
+    const extra = paths.slice(1).map((p) => {
+      const r = new Array(len).fill("");
+      r[colIdx] = p;
+      return r;
+    });
+    newRows = [
+      ...newRows.slice(0, rowIdx + 1),
+      ...extra,
+      ...newRows.slice(rowIdx + 1),
+    ];
     onRowsChange(newRows);
-    dragColRef.current = null;
+    // 选中目标格，方便立即填充柄下拉
+    setSelected({ row: rowIdx, col: colIdx });
   };
 
-  const onDragOver = (e: DragEvent) => {
+  const onCellDragOver = (e: DragEvent, r: number, c: number) => {
     if (!e.dataTransfer.types.includes("Files")) return;
-    e.preventDefault(); // 允许 drop
+    e.preventDefault();
+    if (!dragOver || dragOver.row !== r || dragOver.col !== c) {
+      setDragOver({ row: r, col: c });
+    }
+  };
+
+  const onCellDragLeave = (r: number, c: number) => {
+    if (dragOver && dragOver.row === r && dragOver.col === c) setDragOver(null);
+  };
+
+  const onCellDrop = (e: DragEvent, r: number, c: number) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const files = e.dataTransfer.files;
+    setDragOver(null);
+    if (!files || !files.length) return;
+    dropFilesAt(r, c, files);
+  };
+
+  // 表格区兜底 drop（未落在具体格上）：追加到末尾、第 0 列
+  const onWrapDrop = (e: DragEvent) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    const files = e.dataTransfer.files;
+    if (!files || !files.length) return;
+    const lastRow = Math.max(0, rowsRef.current.length - 1);
+    dropFilesAt(lastRow, 0, files);
+  };
+
+  const onWrapDragOver = (e: DragEvent) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+  };
+
+  // ---- 填充柄：拖动 / 双击 ----
+  const applyFill = useCallback(
+    (drag: FillDrag) => {
+      const cols = columnsRef.current;
+      const len = cols.length;
+      const curRows = rowsRef.current;
+      const srcRow = drag.startRow;
+      const col = drag.col;
+      const srcVal = (curRows[srcRow]?.[col] ?? "").trim();
+      if (drag.endRow === drag.startRow) return; // 无填充范围（如双击前的单击）
+      const lo = Math.min(drag.startRow, drag.endRow);
+      const hi = Math.max(drag.startRow, drag.endRow);
+      const newRows = curRows.map((r) => padRow(r, len));
+      while (newRows.length <= hi) {
+        newRows.push(new Array(len).fill(""));
+      }
+      for (let r = lo; r <= hi; r++) {
+        if (r === srcRow) continue;
+        const row = newRows[r]!;
+        newRows[r] = row.map((c, j) =>
+          j === col ? fillValue(srcVal, r - srcRow) : c,
+        );
+      }
+      onRowsChange(newRows);
+    },
+    [onRowsChange],
+  );
+
+  const onFillMouseMove = useCallback((e: MouseEvent) => {
+    const drag = fillDragRef.current;
+    if (!drag) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY) as Element | null;
+    const tr = el?.closest("tr[data-row]") ?? null;
+    if (!tr) return;
+    const r = Number(tr.getAttribute("data-row"));
+    if (Number.isNaN(r)) return;
+    if (drag.endRow !== r) {
+      drag.endRow = r;
+      setFillDrag({ startRow: drag.startRow, col: drag.col, endRow: r });
+    }
+  }, []);
+
+  const onFillMouseUp = useCallback(() => {
+    document.removeEventListener("mousemove", onFillMouseMove);
+    document.removeEventListener("mouseup", onFillMouseUp);
+    const drag = fillDragRef.current;
+    fillDragRef.current = null;
+    setFillDrag(null);
+    if (drag) applyFill(drag);
+  }, [onFillMouseMove, applyFill]);
+
+  const onFillMouseDown = useCallback(
+    (e: ReactMouseEvent) => {
+      if (!sel) return;
+      e.preventDefault(); // 避免输入框失焦 / 文本拖选
+      const drag: FillDrag = {
+        startRow: sel.row,
+        col: sel.col,
+        endRow: sel.row,
+      };
+      fillDragRef.current = drag;
+      setFillDrag(drag);
+      document.addEventListener("mousemove", onFillMouseMove);
+      document.addEventListener("mouseup", onFillMouseUp);
+    },
+    [sel, onFillMouseMove, onFillMouseUp],
+  );
+
+  const onFillDoubleClick = () => {
+    if (!sel) return;
+    const curRows = rowsRef.current;
+    // 最末有数据的行（任意列非空）
+    let lastData = -1;
+    for (let i = 0; i < curRows.length; i++) {
+      if (curRows[i]!.some((v) => v.trim())) lastData = i;
+    }
+    if (lastData <= sel.row) return;
+    applyFill({ startRow: sel.row, col: sel.col, endRow: lastData });
+  };
+
+  // 卸载时若残留监听器则清理
+  useEffect(() => {
+    return () => {
+      document.removeEventListener("mousemove", onFillMouseMove);
+      document.removeEventListener("mouseup", onFillMouseUp);
+    };
+  }, [onFillMouseMove, onFillMouseUp]);
+
+  const onCellKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    i: number,
+    j: number,
+  ) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (i + 1 < rows.length) {
+        focusCell(i + 1, j);
+      } else {
+        addRow();
+        pendingFocusRef.current = { row: i + 1, col: j };
+      }
+    }
+  };
+
+  const inFillRange = (r: number, c: number): boolean => {
+    if (!fillDrag || fillDrag.col !== c) return false;
+    const lo = Math.min(fillDrag.startRow, fillDrag.endRow);
+    const hi = Math.max(fillDrag.startRow, fillDrag.endRow);
+    return r >= lo && r <= hi;
   };
 
   return (
-    <div className="batch-table-wrap" onDrop={onDrop} onDragOver={onDragOver}>
-      <table className="batch-table">
+    <div
+      className="batch-grid-wrap"
+      onDrop={onWrapDrop}
+      onDragOver={onWrapDragOver}
+    >
+      <table className="batch-grid" ref={tableRef}>
         <thead>
           <tr>
+            <th className="bg-corner" />
             {columns.map((c, j) => (
-              <th key={j} onDragEnter={() => (dragColRef.current = j)}>
-                <div className="batch-col-head">
-                  <input
-                    type="text"
-                    placeholder="参数名"
-                    value={c}
-                    onChange={(e) => updateColumn(j, e.target.value)}
-                  />
-                  {columns.length > 1 && (
-                    <button
-                      type="button"
-                      className="kv-del"
-                      title="删除列"
-                      onClick={() => removeColumn(j)}
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
+              <th className="bg-col-head" key={j}>
+                <input
+                  type="text"
+                  placeholder={`参数 ${j + 1}`}
+                  value={c}
+                  onChange={(e) => updateColumn(j, e.target.value)}
+                />
+                {columns.length > 1 && (
+                  <button
+                    type="button"
+                    className="bg-col-del"
+                    title="删除列"
+                    onClick={() => removeColumn(j)}
+                  >
+                    ×
+                  </button>
+                )}
               </th>
             ))}
-            <th className="batch-col-add">
+            <th className="bg-col-add">
               <button
                 type="button"
-                className="btn secondary sm"
+                className="bg-add-btn"
+                title="新增列"
                 onClick={addColumn}
               >
-                + 列
+                +
               </button>
             </th>
-            <th className="batch-row-del-head" />
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i}>
-              {columns.map((_, j) => (
-                <td key={j} onDragEnter={() => (dragColRef.current = j)}>
-                  <input
-                    type="text"
-                    placeholder="值"
-                    value={pad(r)[j] ?? ""}
-                    onChange={(e) => updateCell(i, j, e.target.value)}
-                  />
-                </td>
-              ))}
-              <td className="batch-col-add" />
-              <td className="batch-row-del">
+            <tr key={i} data-row={i}>
+              <td className="bg-row-num">
+                <span className="bg-row-idx">{i + 1}</span>
                 <button
                   type="button"
-                  className="kv-del"
+                  className="bg-row-del"
                   title="删除行"
                   onClick={() => removeRow(i)}
                 >
                   ×
                 </button>
               </td>
+              {columns.map((_, j) => {
+                const isSel = sel?.row === i && sel?.col === j;
+                const isDragOver = dragOver?.row === i && dragOver?.col === j;
+                const isFill = inFillRange(i, j);
+                const cls = [
+                  "bg-cell",
+                  isSel ? "sel" : "",
+                  isDragOver ? "drag-over" : "",
+                  isFill ? "fill" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return (
+                  <td
+                    key={j}
+                    data-row={i}
+                    data-col={j}
+                    className={cls}
+                    onDragOver={(e) => onCellDragOver(e, i, j)}
+                    onDragLeave={() => onCellDragLeave(i, j)}
+                    onDrop={(e) => onCellDrop(e, i, j)}
+                    onMouseDown={() => setSelected({ row: i, col: j })}
+                  >
+                    <input
+                      type="text"
+                      placeholder="值"
+                      value={pad(r)[j] ?? ""}
+                      onFocus={() => setSelected({ row: i, col: j })}
+                      onChange={(e) => updateCell(i, j, e.target.value)}
+                      onKeyDown={(e) => onCellKeyDown(e, i, j)}
+                    />
+                    {isSel && (
+                      <div
+                        className="bg-fill-handle"
+                        title="拖动或双击以填充"
+                        onMouseDown={onFillMouseDown}
+                        onDoubleClick={onFillDoubleClick}
+                      />
+                    )}
+                  </td>
+                );
+              })}
+              <td className="bg-col-add" />
             </tr>
           ))}
         </tbody>

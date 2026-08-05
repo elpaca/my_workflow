@@ -175,7 +175,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
       <div className="form-group">
         <label>输入参数（每行一个执行，每列一个参数）</label>
         <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-          提示：可将多个文件拖入表格，自动为每个文件追加一行，路径填入指针所在列。
+          提示：拖入多个文件至单元格可自动扩展多行；选中单元格后拖动右下角填充柄或双击可自动填充。
         </div>
         <BatchInputsTable
           columns={columns}
