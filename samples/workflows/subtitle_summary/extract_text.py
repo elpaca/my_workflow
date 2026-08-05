@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""extract_text.py — 字幕提取阶段脚本。
+
+在工作流中执行，cwd 即 work/。步骤：
+1. 读取 work/context.json，取 subtitle_path。
+2. 解析字幕（.json 的 B站 body 数组 / .ass 的 Dialogue 行）。
+3. 输出 extracted.txt（每句一行）。
+4. 推导 up_name / title（同名 .meta.json -> 字幕内元数据 -> 文件名兜底）。
+5. 原子写更新 context.json，追加 up_name、title、paths。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+BASE_DIR = Path.home() / "video_summaries"
+
+
+def main() -> int:
+    ctx = _read_context()
+
+    subtitle_path = ctx.get("subtitle_path")
+    if not subtitle_path:
+        print("ERROR: context.json 缺少 subtitle_path", file=sys.stderr)
+        return 2
+    sub_file = Path(subtitle_path).expanduser()
+    if not sub_file.is_file():
+        print(f"ERROR: 字幕文件不存在: {sub_file}", file=sys.stderr)
+        return 2
+
+    # 1. 解析字幕 -> 文本行
+    text_lines = _parse_subtitle(sub_file)
+    extracted_path = Path("extracted.txt")
+    extracted_path.write_text("\n".join(text_lines) + "\n", encoding="utf-8")
+    print(f"提取纯文本 {len(text_lines)} 行 -> {extracted_path}")
+
+    # 2. 推导元数据
+    up_name, title = _derive_metadata(sub_file)
+
+    # 3. 计算产物路径
+    safe_up = _sanitize(up_name)
+    safe_title = _sanitize(title)
+    paths = {
+        "extracted": str(extracted_path.resolve()),
+        "raw": str(BASE_DIR / "raw" / safe_up / f"{safe_title}.md"),
+        "summary": str(BASE_DIR / "summary" / safe_up / f"{safe_title}.md"),
+        "abstract": str(BASE_DIR / "abstract" / safe_up / f"{safe_title}.md"),
+    }
+
+    # 4. 更新 context.json（原子写）
+    ctx["up_name"] = up_name
+    ctx["title"] = title
+    ctx["paths"] = paths
+    _write_context(ctx)
+    print(f"up_name={up_name!r} title={title!r}")
+    print(f"paths={json.dumps(paths, ensure_ascii=False)}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# 字幕解析
+# ---------------------------------------------------------------------------
+
+def _parse_subtitle(sub_file: Path) -> list[str]:
+    ext = sub_file.suffix.lower()
+    if ext == ".json":
+        return _parse_json(sub_file)
+    if ext == ".ass":
+        return _parse_ass(sub_file)
+    # 兜底：按行读
+    print(f"WARNING: 未知字幕格式 {ext}，按纯文本读取", file=sys.stderr)
+    return [ln.strip() for ln in sub_file.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+
+
+def _parse_json(sub_file: Path) -> list[str]:
+    data = json.loads(sub_file.read_text(encoding="utf-8"))
+    # B站字幕：顶层 body 数组，每项 {from, to, content}
+    body = data.get("body") if isinstance(data, dict) else data
+    if not isinstance(body, list):
+        print(f"WARNING: json 字幕结构异常，尝试从顶层解析", file=sys.stderr)
+        return []
+    lines: list[str] = []
+    for item in body:
+        if isinstance(item, dict):
+            content = item.get("content") or item.get("text") or ""
+        else:
+            content = str(item)
+        content = content.strip()
+        if content:
+            lines.append(content)
+    return lines
+
+
+_ASS_OVERRIDE = re.compile(r"\{[^}]*\}")
+_ASS_NEWLINE = re.compile(r"\\[Nn]")
+
+
+def _parse_ass(sub_file: Path) -> list[str]:
+    lines: list[str] = []
+    text_idx = -1
+    in_events = False
+    for raw in sub_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        stripped = raw.strip()
+        low = stripped.lower()
+        if low.startswith("["):
+            in_events = low.startswith("[events]")
+            continue
+        if not in_events:
+            continue
+        if low.startswith("format:"):
+            fields = [f.strip().lower() for f in stripped[len("format:"):].split(",")]
+            if "text" in fields:
+                text_idx = fields.index("text")
+            continue
+        if low.startswith("dialogue:") and text_idx >= 0:
+            # 去掉 "Dialogue:" 前缀后按逗号分割到 text 字段（text 可能含逗号，所以取剩余）
+            rest = stripped[len("dialogue:"):]
+            parts = rest.split(",", text_idx)
+            if len(parts) <= text_idx:
+                continue
+            text = parts[text_idx]
+            text = _ASS_OVERRIDE.sub("", text)       # 去 {\...} 样式标记
+            text = _ASS_NEWLINE.sub(" ", text)        # \N \n -> 空格
+            text = text.strip()
+            if text:
+                lines.append(text)
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# 元数据推导
+# ---------------------------------------------------------------------------
+
+def _derive_metadata(sub_file: Path) -> tuple[str, str]:
+    # 1. 同名 .meta.json
+    meta = _load_meta(sub_file)
+    up_name = meta.get("up_name")
+    title = meta.get("title")
+
+    # 2. 字幕内元数据（json header）
+    if (not up_name or not title) and sub_file.suffix.lower() == ".json":
+        inner_up, inner_title = _metadata_from_json(sub_file)
+        up_name = up_name or inner_up
+        title = title or inner_title
+
+    # 3. 文件名兜底：尝试 "UP主 - 标题" 或 "标题"
+    if not up_name or not title:
+        fn_up, fn_title = _metadata_from_filename(sub_file.stem)
+        up_name = up_name or fn_up
+        title = title or fn_title
+
+    return up_name or "未知UP主", title or sub_file.stem
+
+
+def _load_meta(sub_file: Path) -> dict[str, str]:
+    meta_path = sub_file.with_suffix("").with_suffix(".meta.json")
+    # sub.json -> sub.meta.json
+    candidate = sub_file.parent / f"{sub_file.stem}.meta.json"
+    for p in (candidate, meta_path):
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return {k: str(v) for k, v in data.items()}
+            except Exception:
+                pass
+    return {}
+
+
+def _metadata_from_json(sub_file: Path) -> tuple[str | None, str | None]:
+    try:
+        data = json.loads(sub_file.read_text(encoding="utf-8"))
+    except Exception:
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    header = data.get("header") if isinstance(data.get("header"), dict) else {}
+    title = header.get("title") or data.get("title")
+    up_name = header.get("up_name") or data.get("up_name") or header.get("author")
+    return up_name, title
+
+
+def _metadata_from_filename(stem: str) -> tuple[str | None, str | None]:
+    # 形如 "UP主 - 标题" 或 "UP主_标题"
+    for sep in (" - ", "_", "-"):
+        if sep in stem:
+            parts = stem.split(sep, 1)
+            if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+                return parts[0].strip(), parts[1].strip()
+    return None, stem
+
+
+# ---------------------------------------------------------------------------
+# 工具
+# ---------------------------------------------------------------------------
+
+_ILLEGAL = re.compile(r'[\\/:*?"<>|\n\r\t]')
+
+
+def _sanitize(name: str) -> str:
+    name = _ILLEGAL.sub("_", name).strip().strip(".")
+    return name or "untitled"
+
+
+def _read_context() -> dict[str, object]:
+    p = Path("context.json")
+    if not p.exists():
+        return {}
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def _write_context(ctx: dict[str, object]) -> None:
+    p = Path("context.json")
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(ctx, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

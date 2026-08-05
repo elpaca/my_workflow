@@ -1,0 +1,33 @@
+name: 字幕摘要
+description: |
+  B站长视频字幕摘要示例工作流。
+  输入：subtitle_path（json/ass 字幕文件路径）。
+  产物写入 ~/video_summaries/{raw,summary,abstract}/<up>/<title>.md。
+version: "1.0"
+inputs:
+  - key: subtitle_path
+    description: json/ass 字幕文件路径
+stages:
+  - id: extract_text
+    name: 提取纯文本
+    type: script
+    script: extract_text.py
+    description: 解析字幕（json/ass），输出每句一行的 extracted.txt，推导 up_name/title，更新 context.json
+  - id: raw_record
+    name: 原始对话记录
+    type: agent
+    prompt: raw_record.agent.md
+    description: 整理格式、纠错别字，生成对话式原始记录，不改内容
+    model: ark-code-latest
+  - id: summary
+    name: 结构化总结文章
+    type: agent
+    prompt: summary.agent.md
+    description: 系统重构、结构化总结，完整保留原视频信息
+    model: glm-5.2[1m]
+  - id: abstract
+    name: 精炼摘要
+    type: agent
+    prompt: abstract.agent.md
+    description: 200-400 字精炼摘要
+    model: glm-5.2[1m]

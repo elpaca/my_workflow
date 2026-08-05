@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+
+# Node / Electron
+node_modules/
+dist/
+*.log
+
+# OS
+.DS_Store
+
+# Local runtime (should never be committed)
+# (these live under ~/.my_workflow anyway)

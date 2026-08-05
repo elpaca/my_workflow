@@ -1,0 +1,7 @@
+[project]
+name = "subtitle-summary"
+version = "0.1.0"
+description = "B站长视频字幕摘要示例工作流"
+requires-python = ">=3.12"
+package = false
+dependencies = []

@@ -1,0 +1,216 @@
+/**
+ * hooks.ts - React Query 数据 hooks。
+ *
+ * 设计要点：
+ *   - 所有服务端状态走 React Query：自动缓存 / 去重 / 失效 / 重试。
+ *   - 执行详情在 active 状态自动轮询（refetchInterval），完成即停--
+ *     消灭手写 setInterval 与清理逻辑。
+ *   - queryKey 约定为层级数组，便于精确失效（如取消/删除后刷新）。
+ *   - 创建/取消/删除用 mutation，成功后失效相关 query。
+ */
+
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { ApiError, api } from "./client";
+import type {
+  CreateExecutionBody,
+  ExecutionLogs,
+  ExecutionState,
+  FileContentResponse,
+  FilesListResponse,
+  LogsResponse,
+  WorkflowDetail,
+  WorkflowSummary,
+} from "./types";
+
+// ---- query key 工厂：集中管理，避免散落字符串 ----
+export const qk = {
+  workflows: ["workflows"] as const,
+  workflow: (id: string) => ["workflows", id] as const,
+  executions: (params?: { workflow_id?: string; status?: string }) =>
+    ["executions", params ?? {}] as const,
+  execution: (id: string) => ["executions", id] as const,
+  context: (id: string) => ["executions", id, "context"] as const,
+  files: (id: string) => ["executions", id, "files"] as const,
+  logs: (id: string, stage?: string) =>
+    ["executions", id, "logs", stage ?? "_merged"] as const,
+  logsJson: (id: string) => ["executions", id, "logs.json"] as const,
+};
+
+const retryFn = (failureCount: number, err: unknown) => {
+  if (err instanceof ApiError && err.status >= 400 && err.status < 500) return false;
+  return failureCount < 2;
+};
+
+// ---- workflows ----
+
+export function useWorkflows() {
+  return useQuery<{ workflows: WorkflowSummary[] }>({
+    queryKey: qk.workflows,
+    queryFn: () => api.listWorkflows(),
+    staleTime: 5_000,
+    retry: retryFn,
+  });
+}
+
+export function useWorkflow(id: string | null) {
+  return useQuery<WorkflowDetail>({
+    queryKey: id ? qk.workflow(id) : ["workflows", "_none"],
+    queryFn: () => api.getWorkflow(id!),
+    enabled: !!id,
+    staleTime: 5_000,
+    retry: retryFn,
+  });
+}
+
+// ---- executions ----
+
+export function useExecutions(params?: {
+  workflow_id?: string;
+  status?: string;
+}) {
+  return useQuery<{ executions: ExecutionState[] }>({
+    queryKey: qk.executions(params),
+    queryFn: () => api.listExecutions(params),
+    staleTime: 5_000,
+    retry: retryFn,
+  });
+}
+
+/**
+ * 执行详情：active(running/pending) 时每 2s 自动轮询，终态停止。
+ * React Query 保证同一 key 的并发请求去重，路由切换自动卸载停止。
+ */
+export function useExecution(id: string) {
+  return useQuery<ExecutionState>({
+    queryKey: qk.execution(id),
+    queryFn: () => api.getExecution(id),
+    refetchInterval: (query) => {
+      const state = query.state.data;
+      return state && (state.status === "running" || state.status === "pending")
+        ? 2000
+        : false;
+    },
+    staleTime: 1_000,
+    retry: retryFn,
+  });
+}
+
+// ---- context / files / logs（按需查询）----
+
+export function useContext(id: string, enabled = true) {
+  return useQuery<Record<string, unknown>>({
+    queryKey: qk.context(id),
+    queryFn: () => api.getContext(id),
+    enabled,
+    staleTime: 10_000,
+    retry: retryFn,
+  });
+}
+
+export function useFiles(id: string, enabled = true) {
+  return useQuery<FilesListResponse>({
+    queryKey: qk.files(id),
+    queryFn: () => api.listFiles(id),
+    enabled,
+    staleTime: 10_000,
+    retry: retryFn,
+  });
+}
+
+export function useLogs(
+  id: string,
+  opts?: { stage?: string; tail?: number },
+  enabled = true,
+) {
+  return useQuery<LogsResponse>({
+    queryKey: qk.logs(id, opts?.stage),
+    queryFn: () => api.getLogs(id, opts),
+    enabled,
+    staleTime: 2_000,
+    retry: retryFn,
+  });
+}
+
+export function useExecutionLogs(
+  id: string,
+  enabled = true,
+  refetchInterval: number | false = false,
+) {
+  return useQuery<ExecutionLogs>({
+    queryKey: qk.logsJson(id),
+    queryFn: () => api.getLogsJson(id),
+    enabled,
+    staleTime: 2_000,
+    refetchInterval,
+    retry: retryFn,
+  });
+}
+
+export function useFileContent(id: string, relPath: string | null) {
+  return useQuery<FileContentResponse>({
+    queryKey: ["executions", id, "file", relPath],
+    queryFn: () => api.readFile(id, relPath!),
+    enabled: !!relPath,
+    staleTime: 5_000,
+    retry: retryFn,
+  });
+}
+
+// ---- mutations ----
+
+export function useCreateExecution() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateExecutionBody) => api.createExecution(body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["executions"] });
+    },
+  });
+}
+
+export function useCancelExecution() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.cancelExecution(id),
+    onSuccess: (state) => {
+      qc.setQueryData(qk.execution(state.id), state);
+      qc.invalidateQueries({ queryKey: ["executions"] });
+    },
+  });
+}
+
+export function useResumeExecution() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { execId: string; fromStage: string; title?: string }) =>
+      api.resumeExecution(vars.execId, {
+        from_stage: vars.fromStage,
+        ...(vars.title ? { title: vars.title } : {}),
+      }),
+    onSuccess: (state, vars) => {
+      // Resume now runs in place (same exec_id), so refresh this execution's
+      // cached state immediately and drop stale logs (re-run stages' logs were
+      // truncated server-side).
+      qc.setQueryData(qk.execution(vars.execId), state);
+      qc.invalidateQueries({ queryKey: qk.execution(vars.execId) });
+      qc.invalidateQueries({ queryKey: ["executions", vars.execId, "logs"] });
+      qc.invalidateQueries({ queryKey: qk.logsJson(vars.execId) });
+      qc.invalidateQueries({ queryKey: ["executions"] });
+    },
+  });
+}
+
+export function useDeleteExecution() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteExecution(id),
+    onSuccess: (_data, id) => {
+      qc.removeQueries({ queryKey: qk.execution(id) });
+      qc.invalidateQueries({ queryKey: ["executions"] });
+    },
+  });
+}

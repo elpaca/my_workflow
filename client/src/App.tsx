@@ -1,0 +1,55 @@
+/**
+ * App.tsx - 应用布局 + 路由表。
+ *
+ * 布局：侧栏 + 内容区。全局 Toast / ConfirmDialog 挂在顶层。
+ * 路由用 React Router，参数化的 workflow/execution id 经 useParams 取。
+ */
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { Sidebar } from "@/components/layout/Sidebar";
+import { Toasts } from "@/components/layout/Toasts";
+import { ConfirmDialog } from "@/components/layout/ConfirmDialog";
+import { WorkflowsList } from "@/components/workflows/WorkflowsList";
+import { WorkflowDetail } from "@/components/workflows/WorkflowDetail";
+import { ExecutionsList } from "@/components/executions/ExecutionsList";
+import { NewExecution } from "@/components/new-execution/NewExecution";
+import { ExecutionDetail } from "@/components/execution-detail/ExecutionDetail";
+
+function WorkflowDetailRoute() {
+  const { id } = useParams();
+  if (!id) return <Navigate to="/workflows" replace />;
+  return <WorkflowDetail wfId={id} />;
+}
+
+function NewExecutionRoute() {
+  const { id } = useParams();
+  return <NewExecution preselectWf={id ?? null} />;
+}
+
+function ExecutionDetailRoute() {
+  const { id } = useParams();
+  if (!id) return <Navigate to="/executions" replace />;
+  return <ExecutionDetail execId={id} />;
+}
+
+export default function App() {
+  return (
+    <div className="app-shell">
+      <div className="drag-region" aria-hidden="true" />
+      <Sidebar />
+      <main className="content">
+        <Routes>
+          <Route path="/" element={<Navigate to="/workflows" replace />} />
+          <Route path="/workflows" element={<WorkflowsList />} />
+          <Route path="/workflow/:id" element={<WorkflowDetailRoute />} />
+          <Route path="/new-execution" element={<NewExecutionRoute />} />
+          <Route path="/new-execution/:id" element={<NewExecutionRoute />} />
+          <Route path="/executions" element={<ExecutionsList />} />
+          <Route path="/execution/:id" element={<ExecutionDetailRoute />} />
+          <Route path="*" element={<Navigate to="/workflows" replace />} />
+        </Routes>
+      </main>
+      <Toasts />
+      <ConfirmDialog />
+    </div>
+  );
+}
