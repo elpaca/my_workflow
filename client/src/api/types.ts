@@ -1,7 +1,7 @@
 /**
- * types.ts - 与服务端 Pydantic 模型对齐的 TypeScript 类型。
+ * types.ts - 与服务器 Pydantic 模型对齐的 TypeScript 类型。
  *
- * 服务端 app/models.py 是 single source of truth；此处手写对齐。
+ * 服务器 app/models.py 是 single source of truth；此处手写对齐。
  * 字段命名与 API JSON (model_dump mode="json") 完全一致。
  * datetime 在 JSON 中序列化为 ISO 字符串。
  */
@@ -46,7 +46,7 @@ export interface WorkflowDetail {
   name: string;
   description: string | null;
   version: string | null;
-  /** 执行显示名模板（Jinja，服务端渲染）；未设置或渲染失败时客户端回退显示执行 id。 */
+  /** 执行显示名模板（Jinja，服务器渲染）；未设置或渲染失败时客户端回退显示执行 id。 */
   execution_title: string | null;
   inputs: WorkflowInput[];
   stages: WorkflowStageSummary[];
@@ -162,7 +162,7 @@ export interface ServerStatus {
   baseUrl: string;
 }
 
-/** 重启服务端结果。 */
+/** 重启服务器结果。 */
 export interface RestartResult {
   running: boolean;
   error?: string;
@@ -174,12 +174,6 @@ export interface SseSubscription {
   channel: string;
 }
 
-/** SSE 事件（经主进程转发）。 */
-export interface SseMessage {
-  event: string;
-  data: string;
-}
-
 interface MyWorkflowApi {
   request: (method: string, urlPath: string, body?: unknown) => Promise<ProxyResponse>;
   serverStatus: () => Promise<ServerStatus>;
@@ -188,7 +182,7 @@ interface MyWorkflowApi {
   subscribeLogs: (execId: string, stage?: string, offset?: number) => Promise<SseSubscription>;
   unsubscribeLogs: (seq: number) => Promise<void>;
   /** 监听某 channel，返回取消监听函数。 */
-  on: (channel: string, cb: (msg: SseMessage) => void) => () => void;
+  on: <T = unknown>(channel: string, cb: (msg: T) => void) => () => void;
 }
 
 declare global {

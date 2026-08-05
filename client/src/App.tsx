@@ -1,11 +1,12 @@
 /**
  * App.tsx - 应用布局 + 路由表。
  *
- * 布局：侧栏 + 内容区。全局 Toast / ConfirmDialog 挂在顶层。
+ * 布局：侧栏 + 内容区。全局 Toast / ConfirmDialog / 服务器连接监测挂在顶层。
  * 路由用 React Router，参数化的 workflow/execution id 经 useParams 取。
  */
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { ServerConnectionMonitor } from "@/components/layout/ServerConnectionMonitor";
 import { Toasts } from "@/components/layout/Toasts";
 import { ConfirmDialog } from "@/components/layout/ConfirmDialog";
 import { WorkflowsList } from "@/components/workflows/WorkflowsList";
@@ -50,6 +51,7 @@ export default function App() {
       </main>
       <Toasts />
       <ConfirmDialog />
+      <ServerConnectionMonitor />
     </div>
   );
 }

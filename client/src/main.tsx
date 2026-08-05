@@ -1,7 +1,7 @@
 /**
  * main.tsx - React 应用入口。
  *
- * 装配：QueryClientProvider（服务端状态）+ HashRouter（兼容旧 #/ 路由）
+ * 装配：QueryClientProvider（服务器状态）+ HashRouter（兼容旧 #/ 路由）
  *       + App（路由表 + 布局）。
  */
 import React from "react";

@@ -1,11 +1,11 @@
 /**
  * ui.ts - 客户端 UI 状态（Zustand）。
  *
- * 仅放"纯客户端、非服务端数据"的 UI 状态：
+ * 仅放"纯客户端、非服务器数据"的 UI 状态：
  *   - 执行列表筛选条件（workflow_id / status）
  *   - toast 通知队列
  *
- * 服务端数据（workflows/executions/logs）一律走 React Query，不进这里。
+ * 服务器数据（workflows/executions/logs）一律走 React Query，不进这里。
  */
 
 import { create } from "zustand";

@@ -23,6 +23,7 @@ import { ApiError } from "@/api/client";
 import { isActive } from "@/api/types";
 import { QueryState } from "@/components/common/QueryState";
 import { StatusBadge } from "@/components/common/StatusBadge";
+import { BackButton } from "@/components/common/BackButton";
 import { fmtTime } from "@/lib/format";
 import { useUiStore } from "@/store/ui";
 import { StageTimeline } from "./StageTimeline";
@@ -130,29 +131,7 @@ export function ExecutionDetail({ execId }: { execId: string }) {
           <div className="exec-detail">
             <div className="row between mb16">
               <div className="row" style={{ gap: 10, minWidth: 0 }}>
-                <button
-                  className="icon-btn"
-                  onClick={() => navigate("/executions")}
-                  title="返回列表"
-                  aria-label="返回列表"
-                >
-                  {/* macOS 原生返回箭头（chevron-left） */}
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M10 3L5 8l5 5"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </button>
+                <BackButton to="/executions" />
                 <div style={{ minWidth: 0 }}>
                   {/* 显示名优先 title，无则回退 id；有 title 时另起一行小字显示 id 供定位。 */}
                   <h1

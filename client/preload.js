@@ -2,7 +2,7 @@
  * preload.js - contextBridge 暴露受限的 API 给渲染层。
  *
  * 渲染层通过 window.api.request / window.api.serverStatus / SSE 订阅
- * 与服务端通信，不直接发 HTTP。
+ * 与服务器通信，不直接发 HTTP。
  */
 
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
@@ -17,7 +17,7 @@ contextBridge.exposeInMainWorld("api", {
 
   serverStatus: () => ipcRenderer.invoke("api:serverStatus"),
 
-  /** 重启服务端（停掉旧进程 + 重新拉起 + 轮询健康检查）。 */
+  /** 重启服务器（停掉旧进程 + 重新拉起 + 轮询健康检查）。 */
   restartServer: () => ipcRenderer.invoke("api:restartServer"),
 
   /** 解析拖入文件的绝对路径（Electron 32+ 替代已移除的 File.path）。 */

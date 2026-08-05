@@ -8,7 +8,7 @@
  *   避免单击时其余卡片闪烁。
  * - 卡片间以箭头连接，相邻选中环节的箭头高亮，体现工作「流」。
  * - 选中的环节需为工作流 stages 的连续子序列，否则高亮为红色
- *   （提交时服务端会 422）。
+ *   （提交时服务器会 422）。
  */
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { WorkflowStageSummary } from "@/api/types";

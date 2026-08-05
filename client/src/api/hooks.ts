@@ -2,7 +2,7 @@
  * hooks.ts - React Query 数据 hooks。
  *
  * 设计要点：
- *   - 所有服务端状态走 React Query：自动缓存 / 去重 / 失效 / 重试。
+ *   - 所有服务器状态走 React Query：自动缓存 / 去重 / 失效 / 重试。
  *   - 执行详情在 active 状态自动轮询（refetchInterval），完成即停--
  *     消灭手写 setInterval 与清理逻辑。
  *   - queryKey 约定为层级数组，便于精确失效（如取消/删除后刷新）。

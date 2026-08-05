@@ -9,8 +9,8 @@
  *   - getJSON / postJSON / deleteJSON / postVoid: 抛错的便捷方法
  *   - 高层资源方法：workflows / executions / logs / files
  *
- * 错误模型：HTTP >= 400 抛 ApiError（含 status + 服务端 message）；
- *          连接失败（status 0）抛 ApiError("无法连接服务端")。
+ * 错误模型：HTTP >= 400 抛 ApiError（含 status + 服务器 message）；
+ *          连接失败（status 0）抛 ApiError("无法连接服务器")。
  */
 
 import type {
@@ -25,7 +25,7 @@ import type {
   WorkflowSummary,
 } from "./types";
 
-/** API 层错误，携带 HTTP 状态码与服务端消息。 */
+/** API 层错误，携带 HTTP 状态码与服务器消息。 */
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -55,7 +55,7 @@ async function send<T>(
 ): Promise<T> {
   const res = await request(method, urlPath, body);
   if (res.status === 0) {
-    throw new ApiError("无法连接服务端", 0);
+    throw new ApiError("无法连接服务器", 0);
   }
   if (res.status >= 400) {
     const data = res.data as Record<string, unknown> | undefined;
@@ -73,10 +73,10 @@ async function send<T>(
 // ---------------------------------------------------------------------------
 
 export const api = {
-  // ---- 服务端状态 ----
+  // ---- 服务器状态 ----
   serverStatus: () => window.api.serverStatus(),
 
-  /** 重启服务端：停掉旧进程并重新拉起，返回 {running, error?}。 */
+  /** 重启服务器：停掉旧进程并重新拉起，返回 {running, error?}。 */
   restartServer: () => window.api.restartServer() as Promise<RestartResult>,
 
   // ---- workflows ----

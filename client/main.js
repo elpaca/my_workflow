@@ -2,16 +2,16 @@
  * main.js - Electron 主进程
  *
  * 职责：
- *   1. 探测服务端（GET /api/health），失败则用 uv 拉起服务端，轮询最多 30s。
- *   2. 记录是否由本进程拉起服务端；退出时回收（仅本进程拉起的才 kill）。
+ *   1. 探测服务器（GET /api/health），失败则用 uv 拉起服务器，轮询最多 30s。
+ *   2. 记录是否由本进程拉起服务器；退出时回收（仅本进程拉起的才 kill）。
  *   3. 创建 BrowserWindow；代理渲染层的 HTTP / SSE 请求（规避 CORS、
  *      mixed-content、EventSource 限制）。
- *   4. macOS：window-all-closed 仅隐藏，保留服务端常驻。
+ *   4. macOS：window-all-closed 仅隐藏，保留服务器常驻。
  *   5. 按开发/生产加载渲染层（dev: Vite dev server @ 5173；prod: dist/renderer），
  *      并在 onHeadersReceived 动态注入 CSP（dev 放开 ws 以支持 HMR）。
  */
 
-const { app, BrowserWindow, ipcMain, shell, session, nativeTheme } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, shell, session, nativeTheme } = require("electron");
 const path = require("node:path");
 const http = require("node:http");
 const { spawn, spawnSync } = require("node:child_process");
@@ -20,7 +20,7 @@ const SERVER_HOST = process.env.MY_WORKFLOW_HOST || "127.0.0.1";
 const SERVER_PORT = parseInt(process.env.MY_WORKFLOW_PORT || "8765", 10);
 const BASE_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
 
-// Dev mode: `electron . --dev` -> 加载 Vite dev server，保留服务端跨重启
+// Dev mode: `electron . --dev` -> 加载 Vite dev server，保留服务器跨重启
 const DEV = process.argv.includes("--dev");
 const DEV_SERVER_URL = "http://127.0.0.1:5173";
 
@@ -30,6 +30,8 @@ const SERVER_DIR = path.resolve(__dirname, "..", "server");
 let mainWindow = null;
 let serverProc = null;
 let serverStartedByUs = false;
+// 服务器连接状态（驱动菜单栏状态项标签；由 probeServer 轮询更新）。
+let serverRunning = false;
 
 // ---------------------------------------------------------------------------
 // Server lifecycle
@@ -105,6 +107,43 @@ function findUv() {
   }
   // fallback
   return "uv";
+}
+
+/**
+ * Restart the server: stop the old process (spawned by us or external) then
+ * spawn a fresh one and wait for health. Reused by the IPC handler and the
+ * menu bar「重启服务器」item.
+ */
+async function restartServer() {
+  try {
+    console.log("[main] restarting server...");
+    await stopServer();
+    spawnServer();
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (await probeServer()) {
+        console.log("[main] server restarted");
+        return { running: true };
+      }
+    }
+    return { running: false, error: "服务器启动超时（30s）" };
+  } catch (err) {
+    return { running: false, error: String(err?.message || err) };
+  }
+}
+
+/**
+ * 菜单栏「重启服务器」：发 started 给渲染层抑制断连误报，重启完发 result。
+ */
+async function restartFromMenu() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("server:restart-started");
+  }
+  const res = await restartServer();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("server:restart-result", res);
+  }
 }
 
 async function ensureServer() {
@@ -272,6 +311,108 @@ function installCsp() {
 }
 
 // ---------------------------------------------------------------------------
+// Application menu
+// ---------------------------------------------------------------------------
+
+/**
+ * 构建应用菜单。服务器重启从侧栏迁到此处；同时补齐编辑菜单（macOS 文本
+ * 输入的快捷键需要它）与视图菜单。
+ */
+function buildMenu() {
+  const isMac = process.platform === "darwin";
+  const template = [
+    // App menu（仅 macOS；首项即应用菜单）
+    ...(isMac
+      ? [{
+          label: app.name,
+          submenu: [
+            { role: "about", label: `关于 ${app.name}` },
+            { type: "separator" },
+            { role: "services" },
+            { type: "separator" },
+            { role: "hide", label: "隐藏" },
+            { role: "hideOthers" },
+            { role: "unhide" },
+            { type: "separator" },
+            { role: "quit", label: "退出" },
+          ],
+        }]
+      : []),
+    // 服务器
+    {
+      label: "服务器",
+      submenu: [
+        // 第一项：连接状态（不可点击，仅展示，随轮询更新）。
+        { label: serverStatusLabel(), enabled: false },
+        { type: "separator" },
+        {
+          label: "重启服务器",
+          click: () => restartFromMenu(),
+        },
+      ],
+    },
+    // 编辑（macOS 文本输入快捷键需要）
+    {
+      label: "编辑",
+      submenu: [
+        { role: "undo", label: "撤销" },
+        { role: "redo", label: "重做" },
+        { type: "separator" },
+        { role: "cut", label: "剪切" },
+        { role: "copy", label: "复制" },
+        { role: "paste", label: "粘贴" },
+        { role: "selectAll", label: "全选" },
+      ],
+    },
+    // 视图
+    {
+      label: "视图",
+      submenu: [
+        { role: "reload", label: "重新加载" },
+        { role: "forceReload", label: "强制重新加载" },
+        { role: "toggleDevTools", label: "开发者工具" },
+        { type: "separator" },
+        { role: "resetZoom", label: "实际大小" },
+        { role: "zoomIn", label: "放大" },
+        { role: "zoomOut", label: "缩小" },
+        { type: "separator" },
+        { role: "togglefullscreen", label: "全屏" },
+      ],
+    },
+    // 窗口
+    {
+      label: "窗口",
+      submenu: [
+        { role: "minimize", label: "最小化" },
+        { role: "zoom", label: "缩放" },
+        { type: "separator" },
+        { role: "front", label: "全部置于顶层" },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/** 菜单栏状态项文案：🟢 已连接 / 🔴 未连接。 */
+function serverStatusLabel() {
+  return serverRunning ? "🟢 服务器已连接" : "🔴 服务器未连接";
+}
+
+/**
+ * 周期性探测服务器，连接状态翻转时重建菜单更新状态项。
+ * 菜单栏状态项由此驱动；渲染层的 toast 提示由 ServerConnectionMonitor 独立负责。
+ */
+function startStatusPoller() {
+  setInterval(async () => {
+    const up = await probeServer();
+    if (up !== serverRunning) {
+      serverRunning = up;
+      buildMenu();
+    }
+  }, 5000);
+}
+
+// ---------------------------------------------------------------------------
 // Window
 // ---------------------------------------------------------------------------
 
@@ -328,6 +469,9 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error("[main]", err.message);
   }
+  serverRunning = await probeServer();
+  buildMenu();
+  startStatusPoller();
   createWindow();
 
   // 系统明暗切换时同步非 macOS 平台的窗口背景色；
@@ -383,24 +527,7 @@ ipcMain.handle("api:serverStatus", async () => {
 // Restart the server: stop the old process (spawned by us or external) then
 // spawn a fresh one and wait for health. Used after editing server code so
 // the new code takes effect without quitting the app.
-ipcMain.handle("api:restartServer", async () => {
-  try {
-    console.log("[main] restarting server...");
-    await stopServer();
-    spawnServer();
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 1000));
-      if (await probeServer()) {
-        console.log("[main] server restarted");
-        return { running: true };
-      }
-    }
-    return { running: false, error: "服务端启动超时（30s）" };
-  } catch (err) {
-    return { running: false, error: String(err?.message || err) };
-  }
-});
+ipcMain.handle("api:restartServer", async () => restartServer());
 
 // SSE streaming: renderer subscribes, main forwards events
 const sseControllers = new Map();

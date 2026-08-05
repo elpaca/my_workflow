@@ -3,6 +3,7 @@
  */
 import { useNavigate } from "react-router-dom";
 import { useWorkflow } from "@/api/hooks";
+import { BackButton } from "@/components/common/BackButton";
 import { QueryState } from "@/components/common/QueryState";
 import { wfDisplayName } from "@/lib/labels";
 
@@ -15,14 +16,17 @@ export function WorkflowDetail({ wfId }: { wfId: string }) {
       <QueryState isLoading={isLoading} error={error} data={data}>
         {(wf) => (
           <>
-            <div className="row between">
-              <div>
-                <h1>{wfDisplayName(wf.name, wf.id)}</h1>
-                <div className="muted mono" style={{ fontSize: 12, marginTop: 2 }}>
-                  {wf.id}
+            <div className="row between mb16">
+              <div className="row" style={{ gap: 10, minWidth: 0 }}>
+                <BackButton to="/workflows" />
+                <div style={{ minWidth: 0 }}>
+                  <h1 style={{ margin: 0 }}>{wfDisplayName(wf.name, wf.id)}</h1>
+                  <div className="muted mono" style={{ fontSize: 12, marginTop: 2 }}>
+                    {wf.id}
+                  </div>
                 </div>
               </div>
-              <div className="row" style={{ gap: 8 }}>
+              <div className="row" style={{ gap: 8, flexShrink: 0 }}>
                 <button
                   type="button"
                   className="wf-new-btn"

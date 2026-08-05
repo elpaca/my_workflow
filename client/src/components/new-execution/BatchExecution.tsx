@@ -12,12 +12,23 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWorkflow, useWorkflows } from "@/api/hooks";
 import { ApiError, api } from "@/api/client";
+import { BackButton } from "@/components/common/BackButton";
 import { addHistoryBatch } from "@/lib/inputHistory";
 import { BatchInputsTable } from "./BatchInputsTable";
 import { StagePicker } from "./StagePicker";
 import { WorkflowSelect } from "./WorkflowSelect";
 import { useUiStore } from "@/store/ui";
 import type { CreateExecutionBody } from "@/api/types";
+
+/** 页头：返回按钮 + 标题（loading / error / 主表单共用）。 */
+function NewExecHeader() {
+  return (
+    <div className="row mb16" style={{ gap: 10, alignItems: "center" }}>
+      <BackButton to="/workflows" />
+      <h1 style={{ margin: 0 }}>新建执行</h1>
+    </div>
+  );
+}
 
 export function BatchExecution({ preselectWf }: { preselectWf: string | null }) {
   const navigate = useNavigate();
@@ -141,7 +152,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
   if (isLoading) {
     return (
       <>
-        <h1>新建执行</h1>
+        <NewExecHeader />
         <div className="empty">加载中…</div>
       </>
     );
@@ -150,7 +161,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
     const msg = error instanceof Error ? error.message : String(error);
     return (
       <>
-        <h1>新建执行</h1>
+        <NewExecHeader />
         <div className="error-banner">{msg}</div>
       </>
     );
@@ -158,7 +169,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
   if (!workflows.length) {
     return (
       <>
-        <h1>新建执行</h1>
+        <NewExecHeader />
         <div className="error-banner">暂无可用工作流</div>
       </>
     );
@@ -166,7 +177,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
 
   return (
     <>
-      <h1>新建执行</h1>
+      <NewExecHeader />
       <div className="form-group">
         <label>
           工作流 <span className="req">*</span>
