@@ -53,6 +53,13 @@ class WorkflowStage(BaseModel):
     model: str | None = None
     thinking: str | None = None
 
+    # Cross-execution concurrency cap for this stage. When many executions run
+    # in parallel, at most ``concurrency`` of them may be inside this stage at
+    # once (enforced by a shared asyncio.Semaphore keyed by (workflow_id,
+    # stage_id)). Used to avoid hammering rate-limited agent APIs when batching
+    # tens of executions. None = unlimited.
+    concurrency: int | None = Field(default=None, ge=1)
+
 
 class Workflow(BaseModel):
     """A discovered workflow (folder + workflow.yaml)."""

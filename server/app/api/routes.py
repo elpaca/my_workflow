@@ -300,6 +300,8 @@ def _stage_summary(s: WorkflowStage) -> dict:
             d["model"] = s.model
         if s.thinking:
             d["thinking"] = s.thinking
+    if s.concurrency is not None:
+        d["concurrency"] = s.concurrency
     return d
 
 

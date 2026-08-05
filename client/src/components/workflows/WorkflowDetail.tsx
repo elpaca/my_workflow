@@ -56,6 +56,14 @@ export function WorkflowDetail({ wfId }: { wfId: string }) {
                     <span className="stage-name">{s.name || s.id}</span>
                     {s.name && <span className="stage-id">{s.id}</span>}
                     <span className={`stage-type ${s.type}`}>{s.type}</span>
+                    {s.concurrency != null && (
+                      <span
+                        className="stage-concurrency"
+                        title={`同一工作流并行执行时，本环节最多 ${s.concurrency} 个同时运行`}
+                      >
+                        ≤{s.concurrency}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>

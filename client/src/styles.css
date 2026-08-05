@@ -239,6 +239,11 @@ textarea { resize: vertical; min-height: 60px; }
 .stage-item .stage-type.script { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .stage-item .stage-type.bash { background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green); }
 .stage-item .stage-type.agent { background: color-mix(in srgb, var(--purple) 18%, transparent); color: var(--purple); }
+.stage-item .stage-concurrency {
+  font-size: 11px; padding: 1px 6px; border-radius: 3px; margin-left: 6px;
+  background: color-mix(in srgb, var(--yellow) 18%, transparent); color: var(--yellow);
+  font-family: "SF Mono", "Menlo", monospace; flex-shrink: 0;
+}
 
 /* timeline */
 .timeline { position: relative; padding-left: 24px; }

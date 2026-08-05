@@ -56,6 +56,11 @@ class ExecutionManager:
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._procs: dict[str, asyncio.subprocess.Process | None] = {}
         self._cancel_flags: set[str] = set()
+        # Per-stage concurrency semaphores, keyed by (workflow_id, stage_id) and
+        # shared across all executions of that workflow. Lazily created on first
+        # use; see _stage_semaphore. Workflow/stage counts are small and stable,
+        # so these are never evicted.
+        self._semaphores: dict[tuple[str, str], asyncio.Semaphore] = {}
 
     # ------------------------------------------------------------------
     # lifecycle: startup recovery
@@ -360,32 +365,53 @@ class ExecutionManager:
                     outcome = "cancelled"
                     break
 
-                self._set_stage_status(state, stage.id, "running", clear_error=True)
-                state.current_stage = stage.id
-                self._write_state(state)
+                # Acquire the per-stage concurrency semaphore *before* marking
+                # the stage running: while queued behind the semaphore the
+                # stage stays "pending", so the UI reflects that it has not
+                # actually started. The semaphore is shared across all
+                # executions of this workflow, capping how many may be inside
+                # this stage at once (guards rate-limited agent APIs under
+                # batch runs). Stages without a concurrency limit skip the
+                # acquire/release entirely (sem is None).
+                sem = self._stage_semaphore(wf.id, stage)
                 try:
-                    await self._run_stage(exec_id, stage, wf, state, log_writer, logs_json)
-                    self._set_stage_status(state, stage.id, "completed")
-                    logs_json.record_end(stage.id, "completed")
-                except StageCancelled:
-                    self._set_stage_status(state, stage.id, "cancelled")
-                    logs_json.record_end(stage.id, "cancelled")
-                    outcome = "cancelled"
-                    break
-                except StageExecutionError as e:
-                    self._set_stage_status(state, stage.id, "failed", error=str(e))
-                    logs_json.record_end(stage.id, "failed")
-                    outcome = "failed"
-                    outcome_error = str(e)
-                    break
-                except Exception as e:
-                    logger.exception("Unexpected error in stage %s", stage.id)
-                    err = StageExecutionError(stage.id, -1, str(e))
-                    self._set_stage_status(state, stage.id, "failed", error=str(err))
-                    logs_json.record_end(stage.id, "failed")
-                    outcome = "failed"
-                    outcome_error = str(err)
-                    break
+                    if sem is not None:
+                        await sem.acquire()
+                    # cancellation detected while queued for the semaphore
+                    if exec_id in self._cancel_flags:
+                        self._set_stage_status(state, stage.id, "cancelled")
+                        logs_json.record_end(stage.id, "cancelled")
+                        outcome = "cancelled"
+                        break
+                    self._set_stage_status(state, stage.id, "running", clear_error=True)
+                    state.current_stage = stage.id
+                    self._write_state(state)
+                    try:
+                        await self._run_stage(exec_id, stage, wf, state, log_writer, logs_json)
+                        self._set_stage_status(state, stage.id, "completed")
+                        logs_json.record_end(stage.id, "completed")
+                    except StageCancelled:
+                        self._set_stage_status(state, stage.id, "cancelled")
+                        logs_json.record_end(stage.id, "cancelled")
+                        outcome = "cancelled"
+                        break
+                    except StageExecutionError as e:
+                        self._set_stage_status(state, stage.id, "failed", error=str(e))
+                        logs_json.record_end(stage.id, "failed")
+                        outcome = "failed"
+                        outcome_error = str(e)
+                        break
+                    except Exception as e:
+                        logger.exception("Unexpected error in stage %s", stage.id)
+                        err = StageExecutionError(stage.id, -1, str(e))
+                        self._set_stage_status(state, stage.id, "failed", error=str(err))
+                        logs_json.record_end(stage.id, "failed")
+                        outcome = "failed"
+                        outcome_error = str(err)
+                        break
+                finally:
+                    if sem is not None:
+                        sem.release()
 
             state.status = outcome  # type: ignore[assignment]
             state.finished_at = datetime.now()
@@ -631,6 +657,31 @@ class ExecutionManager:
     @staticmethod
     def _in_range(stage_id: str, stage_range: list[str] | None) -> bool:
         return stage_range is None or stage_id in stage_range
+
+    def _stage_semaphore(self, workflow_id: str, stage: WorkflowStage) -> asyncio.Semaphore | None:
+        """Return (creating if needed) the shared concurrency semaphore for a stage.
+
+        Semaphores are keyed by ``(workflow_id, stage_id)`` and shared across all
+        executions of that workflow: when many executions run in parallel, at
+        most ``stage.concurrency`` of them may be inside this stage at once,
+        protecting rate-limited downstream APIs (e.g. agent LLM endpoints) under
+        batch runs. Returns ``None`` when the stage sets no concurrency limit
+        (the caller then skips acquire/release entirely).
+
+        The capacity is fixed at first creation; editing ``concurrency`` in
+        ``workflow.yaml`` takes effect after a server restart. This is
+        acceptable since workflow definitions change rarely and the set of
+        (workflow, stage) keys is small.
+        """
+        limit = stage.concurrency
+        if limit is None:
+            return None
+        key = (workflow_id, stage.id)
+        sem = self._semaphores.get(key)
+        if sem is None:
+            sem = asyncio.Semaphore(limit)
+            self._semaphores[key] = sem
+        return sem
 
     @staticmethod
     def _find_stage(state: ExecutionState, stage_id: str) -> StageState | None:
