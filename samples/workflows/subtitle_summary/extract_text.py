@@ -5,7 +5,8 @@
 1. 读取 work/context.json，取 subtitle_path。
 2. 解析字幕（.json 的 B站 body 数组 / .ass 的 Dialogue 行）。
 3. 输出 extracted.txt（每句一行）。
-4. 推导 up_name / title（同名 .meta.json -> 字幕内元数据 -> 文件名兜底）。
+4. up_name 取输入参数（空则兜底"未知UP主"）；title 从同名 .meta.json /
+   字幕内元数据 / 文件名推导。
 5. 原子写更新 context.json，追加 up_name、title、paths。
 """
 
@@ -38,8 +39,9 @@ def main() -> int:
     extracted_path.write_text("\n".join(text_lines) + "\n", encoding="utf-8")
     print(f"提取纯文本 {len(text_lines)} 行 -> {extracted_path}")
 
-    # 2. 推导元数据
-    up_name, title = _derive_metadata(sub_file)
+    # 2. up_name 取输入参数（空则兜底"未知UP主"）；title 从字幕/文件名推导
+    up_name = _resolve_up_name(ctx)
+    title = _derive_title(sub_file)
 
     # 3. 计算产物路径
     safe_up = _sanitize(up_name)
@@ -135,25 +137,30 @@ def _parse_ass(sub_file: Path) -> list[str]:
 # 元数据推导
 # ---------------------------------------------------------------------------
 
-def _derive_metadata(sub_file: Path) -> tuple[str, str]:
+def _resolve_up_name(ctx: dict[str, object]) -> str:
+    """up_name 完全取输入参数；为空则兜底"未知UP主"。
+
+    不再从字幕文件/文件名推导 up_name（字幕路径里确实推导不出来）。
+    """
+    raw = ctx.get("up_name")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return "未知UP主"
+
+
+def _derive_title(sub_file: Path) -> str:
     # 1. 同名 .meta.json
-    meta = _load_meta(sub_file)
-    up_name = meta.get("up_name")
-    title = meta.get("title")
+    title = _load_meta(sub_file).get("title")
 
     # 2. 字幕内元数据（json header）
-    if (not up_name or not title) and sub_file.suffix.lower() == ".json":
-        inner_up, inner_title = _metadata_from_json(sub_file)
-        up_name = up_name or inner_up
-        title = title or inner_title
+    if not title and sub_file.suffix.lower() == ".json":
+        _, title = _metadata_from_json(sub_file)
 
     # 3. 文件名兜底：尝试 "UP主 - 标题" 或 "标题"
-    if not up_name or not title:
-        fn_up, fn_title = _metadata_from_filename(sub_file.stem)
-        up_name = up_name or fn_up
-        title = title or fn_title
+    if not title:
+        _, title = _metadata_from_filename(sub_file.stem)
 
-    return up_name or "未知UP主", title or sub_file.stem
+    return title or sub_file.stem
 
 
 def _load_meta(sub_file: Path) -> dict[str, str]:
