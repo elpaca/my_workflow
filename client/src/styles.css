@@ -476,6 +476,21 @@ th { color: var(--fg-dim); font-weight: 600; font-size: 12px; text-transform: up
 tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: var(--bg-elev); }
 
+/* 多选（执行列表） */
+.exec-table { user-select: none; }
+.col-check { width: 1%; text-align: center; }
+.col-check input[type="checkbox"] {
+  width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; vertical-align: middle;
+}
+tr.selected td { background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev)); }
+tr.selected:hover td { background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev)); }
+.selection-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 12px;
+  background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius);
+  font-size: 13px;
+}
+
 /* misc */
 .row { display: flex; gap: 12px; align-items: center; }
 .row.between { justify-content: space-between; }
