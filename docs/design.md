@@ -127,6 +127,7 @@ my_workflow/
 
 ```
 ~/.my_workflow/
+├── config.json                      # 用户可编辑运行时设置（并发上限等，见 §15）
 ├── workflows/                       # 工作流编排配置目录（用户可编辑）
 │   └── <workflow_id>/               # 一个文件夹 = 一套工作流 = 一个 uv project
 │       ├── pyproject.toml
@@ -316,7 +317,7 @@ stages:                              # 必填，顺序数组
 | `engine` | agent | 否 | agent 引擎，默认 `pi` |
 | `model` | agent | 否 | 覆盖默认模型 |
 | `thinking` | agent | 否 | 思考强度 |
-| `concurrency` | 全部 | 否 | 跨执行并发上限（正整数）。同一工作流的多个执行并行时，本环节最多同时运行 N 个，用共享信号量实现，防止批量执行时数十个 agent 同时调用 API 触发并发限制。未设置则不限 |
+| `concurrency` | 全部 | 否 | 该环节的跨执行并发上限（正整数）。同一工作流的多个执行并行时，本环节最多同时运行 N 个。与全局的 per-type 并发上限（§8.7，配置在 `config.json`）叠加生效。未设置则不限 |
 | `description` | 全部 | 否 | 说明 |
 
 ### 7.4 类型扩展性
@@ -429,13 +430,21 @@ uv run --project <workflow_dir> -- python <workflow_dir>/<script>
 - 批量执行由客户端循环调用 `POST /api/executions` 实现（见 §17）。
 - 单执行多输入为 Phase 2 表格功能，暂不实现。
 
-### 8.7 跨执行并发限制（stage concurrency）
+### 8.7 跨执行并发限制（两层叠加）
 
-- 环节可选声明 `concurrency: N`（正整数）。当同一工作流的多个执行并行运行时，该环节最多同时有 N 个在执行，用**共享 `asyncio.Semaphore`** 实现，键为 `(workflow_id, stage_id)`。
-- **初衷**：批量启动数十个执行时，数十个 agent 环节会同时调用 LLM API，易触发供应商并发/速率限制。`concurrency` 给敏感环节（如 `agent`）设一个上限，平滑并发压力。
-- **语义**：信号量在标记环节 `running` **之前**获取；排队期间环节保持 `pending`，UI 如实反映“尚未真正开始”。获取后才置 `running`、拉起子进程；环节结束（成功/失败/取消）后释放。
-- **范围**：限制是 per-(workflow, stage) 的，不同工作流的同名环节互不影响；同一工作流内不同环节各自独立计数。
-- **生命周期**：信号量按需创建并缓存在 `ExecutionManager`，容量在首次创建时固定；修改 `concurrency` 需重启服务端生效（工作流定义变更频率低，(workflow, stage) 键集合很小，无需淘汰）。
+批量启动数十个执行时，数十个环节会同时调用下游资源（如 agent 调用 LLM API），易触发供应商并发/速率限制。并发控制分**两层**，叠加生效，均用**共享 `asyncio.Semaphore`** 实现，且都在标记环节 `running` **之前**获取——排队期间环节保持 `pending`，UI 如实反映“尚未真正开始”。
+
+**Layer 1：per-type 全局并发上限**（配置在 `~/.my_workflow/config.json`，见 §15）
+- 按环节**类型**（`script`/`bash`/`agent`）限流，**跨所有工作流/执行**全局生效。例如 `agent: 8` 表示任意时刻最多 8 个 agent 环节同时运行，无论它们属于哪个工作流。
+- **初衷**：LLM 端点的并发/速率限制与“是哪个工作流发的请求”无关，需要一个不绑定具体环节的全局护栏。默认 `agent: 8`；`script`/`bash` 默认不限（本地 CPU/IO 密集，通常无需限）。
+- **配置**：`config.json` 的 `concurrency.by_type`，形如 `{"agent": 8, "script": null, "bash": null}`（`null` = 不限）。
+
+**Layer 2：per-stage 环节并发上限**（配置在 `workflow.yaml` 的 `concurrency` 字段）
+- 按 `(workflow_id, stage_id)` 限流：同一工作流的多个执行并行时，该环节最多同时有 N 个在执行。比 per-type 更细，针对某个敏感环节单独收紧。
+
+**叠加语义**：两者同时设置时，一个环节需**先**拿到 per-stage 信号量（更具体/更严格），**再**拿到 per-type 信号量（全局），才能运行；释放顺序相反。先获取更具体的信号量，使排在本地名额后面的环节不会占着全局名额（其它工作流的同类环节本可使用）。两者中较紧的那个决定实际并发度。任一层未设置则跳过该层。
+
+**生命周期**：两层信号量容量都在创建时固定——per-type 在服务端启动时按 `config.json` 预创建，per-stage 在首次使用时按需创建并缓存。修改任一配置需**重启服务端**生效（配置变更频率低，无需热重载）。
 
 ---
 
@@ -450,7 +459,8 @@ uv run --project <workflow_dir> -- python <workflow_dir>/<script>
   - `_tasks: dict[str, asyncio.Task]` -- 执行任务
   - `_procs: dict[str, asyncio.subprocess.Process]` -- 当前子进程（供取消）
   - `_cancel_flags: set[str]` -- 取消标志
-  - `_semaphores: dict[(workflow_id, stage_id), asyncio.Semaphore]` -- 各环节跨执行并发信号量（见 §8.7）
+  - `_semaphores: dict[(workflow_id, stage_id), asyncio.Semaphore]` -- per-stage 跨执行并发信号量（Layer 2，见 §8.7）
+  - `_type_semaphores: dict[stage_type, asyncio.Semaphore]` -- per-type 全局并发信号量（Layer 1，见 §8.7），启动时按 `config.json` 预创建
   - 无需锁：单线程事件循环，同步代码段（不含 `await`）天然原子。
 - uvicorn 单事件循环处理 HTTP 请求；SSE 为 `async` generator + `StreamingResponse`，以 `asyncio.sleep` 轮询日志文件，不占用线程。
 
@@ -627,6 +637,7 @@ class ContextRenderError(MyWorkflowError): ...        # 422 模板渲染失败�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
+| GET | `/api/settings` | 读取生效中的用户设置（per-type 并发上限等，来自 `config.json`，只读） |
 | GET | `/api/workflows` | 列出工作流（文件夹 id + 展示名 + stages 概览） |
 | GET | `/api/workflows/{id}` | 工作流详情（含完整 stages） |
 | POST | `/api/executions` | 创建并启动单个执行 |
@@ -703,6 +714,8 @@ B站浏览/批量、定时监控、通知、单执行多输入表格——全部
 
 ## 15. 配置
 
+### 15.1 环境变量（路径/端口）
+
 | 项 | 环境变量 | 默认值 |
 |---|---|---|
 | 监听地址 | `MY_WORKFLOW_HOST` | `127.0.0.1` |
@@ -714,6 +727,29 @@ B站浏览/批量、定时监控、通知、单执行多输入表格——全部
 - 无 `result_dir` 全局/工作流配置项。
 - 阶段间不使用环境变量传递信息（统一走 `context.json`）；子进程仅继承 OS 默认环境（PATH 等）。
 - 客户端拉起服务端时按需注入上述环境变量。
+
+### 15.2 用户设置文件 `~/.my_workflow/config.json`
+
+用户可编辑的**行为型**设置，JSON 格式，位于运行时根目录。区别于上表的环境变量（路径/端口，不可变快照）：`config.json` 是给用户调的行为参数，首启缺失时自动写入默认值以便发现与编辑。
+
+当前仅有 per-type 并发上限一项（详见 §8.7 Layer 1）：
+
+```json
+{
+  "concurrency": {
+    "by_type": {
+      "agent": 8,
+      "script": null,
+      "bash": null
+    }
+  }
+}
+```
+
+- `concurrency.by_type.<type>`：该类型环节的**全局**跨工作流并发上限（正整数）；`null` 表示不限。
+- 类型键仅 `agent` / `script` / `bash` 有效；未知键告警并忽略。非法值（0、负数、布尔、非整数）告警并忽略，保持该类型默认。
+- 文件在服务端启动时读入一次并据此预创建信号量；修改后需**重启服务端**生效。文件缺失写默认值；损坏则告警并回退默认值（不阻止启动）。
+- 可经 `GET /api/settings` 查询当前生效值（只读；编辑请改文件后重启）。
 
 ---
 

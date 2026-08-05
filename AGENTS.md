@@ -34,6 +34,7 @@ my_workflow/
 │       ├── models.py           # ★ Pydantic v2 模型（state.json / API JSON 的 single source of truth）
 │       ├── errors.py           # 异常层级 + HTTP 状态码/JSON 映射
 │       ├── context.py          # ContextManager：context.json 读写 + Jinja2 ${{ }} 渲染
+│       ├── settings.py        # UserSettings：加载 ~/.my_workflow/config.json（per-type 并发等）
 │       ├── workflow_manager.py # WorkflowManager：发现/加载/校验 workflow.yaml
 │       ├── execution_manager.py# ★ 执行引擎核心（asyncio Task、子进程、取消、恢复、信号量、日志）
 │       ├── log_streamer.py     # LogStreamer：SSE async generator（按字节 offset tail）
@@ -78,6 +79,7 @@ my_workflow/
 
 ```
 ~/.my_workflow/
+├── config.json                # 用户设置（per-type 并发上限等，首启写默认值）
 ├── workflows/<workflow_id>/    # workflow 文件夹（uv project + workflow.yaml + 脚本）
 ├── executions/{execution_id}/
 │   ├── work/                   # 该次执行 cwd；含 context.json（阶段间唯一结构化通道）
@@ -122,19 +124,20 @@ Electron 客户端 ──HTTP/SSE(经主进程代理)──> FastAPI 服务端(a
 | **模板替换** | `bash.run` / `agent.prompt` / `workflow.execution_title` 支持 `${{ var }}`（Jinja2 自定义定界符，`StrictUndefined` 缺失即报错）。过滤器：`quote`(shlex)、`basename`。`script` 类型**不**参与替换。 |
 | **成败判定** | 所有类型以子进程**返回码**为准：0=completed，非0=failed。失败时看该环节 `logs/{stage_id}.log`。 |
 | **execution_title** | 创建时针对初始 context 渲染一次，存入 `state.title`。优先级：用户传入 title > workflow 模板 > None(客户端回退显示 id)。渲染失败静默回退 None。 |
-| **concurrency** | 环节可选 `concurrency: N`，跨执行共享 `asyncio.Semaphore`（key=`(workflow_id, stage_id)`），获取**后才**置 running；容量首次创建固定，改了要重启服务端。防批量跑时数十 agent 同时打 LLM API。 |
+| **concurrency** | 两层叠加，均在标记 running 前获取（排队期间保持 pending）。**Layer 1 per-type**（全局，`config.json` 的 `concurrency.by_type`，默认 `agent:8`）：按环节类型跨所有工作流限流。**Layer 2 per-stage**（`workflow.yaml` 的 `concurrency`）：按 `(workflow_id, stage_id)` 限流。先获取 per-stage（更具体）、再获取 per-type（全局），释放相反；两者中较紧的决定实际并发度。容量创建时固定，改配置需重启。 |
 | **resume** | 在**原地**续跑（复用 exec_id/exec_dir/work_dir，不新建）。from_stage 起的环节重置 pending 重跑，之前的 completed 保留；context.json 不重写；重跑环节的单环节日志截断。 |
 
 ---
 
 ## 5. 服务端模块详解
 
-### `server/app/config.py` — `Config`
+### `server/app/config.py` - `Config`
 - `@dataclass(frozen=True)`，`Config.from_env()` 读环境变量。默认根 `~/.my_workflow`
   （可用 `MY_WORKFLOW_HOME` 覆盖）。
 - 环境变量：`MY_WORKFLOW_HOST`(127.0.0.1) / `_PORT`(8765) / `_WORKFLOWS_DIR` /
   `_EXECUTIONS_DIR` / `_LOGS_DIR`。
 - `ensure_dirs()` 建运行时目录。仅监听 127.0.0.1（本地优先）。
+- 含 `root`（运行时根）与 `settings_path`（`<root>/config.json`）字段，供 `UserSettings` 定位用户设置文件。
 
 ### `server/app/models.py` — Pydantic v2 模型（★ single source of truth）
 - **Workflow 配置**：`WorkflowInput` / `WorkflowStage` / `Workflow`（`extra="forbid"` 严格）。
@@ -178,7 +181,8 @@ _executions: dict[str, ExecutionState]        # 权威状态
 _tasks:       dict[str, asyncio.Task]         # 执行任务句柄
 _procs:       dict[str, Process | None]       # 当前子进程（供取消）
 _cancel_flags: set[str]                       # 取消标志
-_semaphores:  dict[(wf_id, stage_id), Semaphore]  # 跨执行并发信号量（按需创建，不淘汰）
+_semaphores:  dict[(wf_id, stage_id), Semaphore]  # per-stage 跨执行并发信号量（Layer 2，按需创建不淘汰）
+_type_semaphores: dict[stage_type, Semaphore] # per-type 全局并发信号量（Layer 1，启动时按 config.json 预创建）
 ```
 
 **关键方法**：
@@ -204,9 +208,9 @@ _semaphores:  dict[(wf_id, stage_id), Semaphore]  # 跨执行并发信号量（�
   - 不在 range → `skipped`。
   - 已 `completed`（resume 场景）→ 跳过保留。
   - 检测 cancel 标志 → 该环节 cancelled、outcome=cancelled、break。
-  - **获取信号量**（若 stage 有 concurrency）→ 再检测一次 cancel → 置 running。
+  - **获取信号量**（两层叠加）：先 per-stage 信号量（若 stage 有 concurrency，Layer 2）→ 检测 cancel → 再 per-type 信号量（若该类型有上限，Layer 1）→ 检测 cancel → 置 running。
   - 跑 `_run_stage`；`StageCancelled`→cancelled+break；`StageExecutionError`→failed+break。
-  - `finally` 释放信号量。
+  - `finally` 按获取相反顺序释放（先 per-type 再 per-stage，用 acquired 标志安全释放）。
 - 终态 outcome（completed/cancelled/failed）写 state，写 `execution.log` 结束分隔。
 - `finally`：关 log 句柄、清 `_procs`/`_cancel_flags`。
 
@@ -353,6 +357,7 @@ _semaphores:  dict[(wf_id, stage_id), Semaphore]  # 跨执行并发信号量（�
 | 方法 | 路径 | 说明 | 实现位置 |
 |---|---|---|---|
 | GET | `/api/health` | 健康检查（带 request_id） | routes.py |
+| GET | `/api/settings` | 读取生效中的用户设置（per-type 并发上限等，来自 `config.json`，只读） | routes.py |
 | GET | `/api/workflows` | 工作流列表（summary，不含 inputs/完整 stages） | routes.py |
 | GET | `/api/workflows/{id}` | 工作流详情（含 inputs + 完整 stages） | routes.py |
 | POST | `/api/executions` | 创建并启动执行（body: workflow/inputs/stage_range?/title?）→ 201 + ExecutionState | `exec_mgr.create_execution` |
@@ -452,8 +457,7 @@ scripts/install.sh --uninstall-launch
   默认 64KB 会抛 "chunk is longer than limit" 永久挂死 reader。改这个值要谨慎。
 - **`_clean_env` 剥离 venv 变量**：服务端自己跑在 uv venv 里，若不剥离 `VIRTUAL_ENV`/
   `PYTHONPATH`/`UV_*`，会污染 workflow 自己的 `uv run --project <wf>` 环境。
-- **concurrency 信号量在标记 running 前获取**：排队期间环节保持 pending，UI 如实反映
-  "尚未真正开始"。容量首次创建固定，改 `concurrency` 要重启服务端。
+- **concurrency 信号量在标记 running 前获取**：排队期间环节保持 pending，UI 如实反映"尚未真正开始"。两层（per-type 全局 + per-stage）叠加，先获取 per-stage 再获取 per-type，释放相反。per-type 在启动时按 `config.json` 预创建；per-stage 首次使用按需创建。两者容量均首次创建固定，改任一配置要重启服务端。
 - **logs.json 每次变更原子重写**（不是追加），始终是有效快照。resume 时先加载既有记录。
 - **SSE offset 对齐**：客户端必须用 `GET /logs` 返回的 `size` 作 `subscribeLogs` 的 offset，
   否则历史与增量会重复或丢失。
@@ -510,7 +514,8 @@ scripts/install.sh --uninstall-launch
 | SSE 流逻辑 | `server/app/log_streamer.py` |
 | 异常/错误码 | `server/app/errors.py` + `routes.py` 异常处理 |
 | 日志配置 | `server/app/logging_config.py` |
-| 服务端配置/环境变量 | `server/app/config.py` |
+| 服务端配置/环境变量 | `server/app/config.py`（环境变量；新增 `root`/`settings_path` 字段） |
+| 用户设置文件（per-type 并发等） | `server/app/settings.py`（`UserSettings`，加载 `~/.my_workflow/config.json`） |
 | 客户端 HTTP 封装 | `client/src/api/client.ts` |
 | 客户端 React Query hooks | `client/src/api/hooks.ts` |
 | 客户端 TS 类型 | `client/src/api/types.ts` |

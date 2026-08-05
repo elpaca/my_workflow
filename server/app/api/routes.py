@@ -41,6 +41,16 @@ def register_routes(app: FastAPI) -> None:
         return {"status": "ok", "request_id": request.state.request_id}
 
     # ------------------------------------------------------------------
+    # settings (user-editable runtime config from ~/.my_workflow/config.json)
+    # ------------------------------------------------------------------
+    @app.get("/api/settings")
+    async def get_settings(request: Request):
+        """Return the effective user settings (concurrency caps by stage type,
+        etc.) loaded at startup. Read-only; edit config.json and restart."""
+        settings = request.app.state.settings
+        return settings.model_dump(mode="json")
+
+    # ------------------------------------------------------------------
     # workflows
     # ------------------------------------------------------------------
     @app.get("/api/workflows")

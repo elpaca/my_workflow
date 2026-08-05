@@ -24,3 +24,9 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+# The server is a `package=false` uv project (no installable package), so add
+# the project root to sys.path so tests can `import app...`.
+pythonpath = ["."]
+testpaths = ["tests"]

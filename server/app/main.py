@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from .config import Config
 from .execution_manager import ExecutionManager
 from .log_streamer import LogStreamer
+from .settings import UserSettings
 from .workflow_manager import WorkflowManager
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,10 @@ def create_app(config: Config | None = None) -> FastAPI:
     )
 
     wf_manager = WorkflowManager(config.workflows_dir)
-    exec_manager = ExecutionManager(config, wf_manager)
+    # User-editable behavioural settings (concurrency caps by stage type, etc.)
+    # loaded from <root>/config.json; written with defaults on first run.
+    settings = UserSettings.load(config.settings_path)
+    exec_manager = ExecutionManager(config, wf_manager, settings)
     log_streamer = LogStreamer(exec_manager)
 
     # recover persisted executions
@@ -40,6 +44,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.state.workflow_manager = wf_manager
     app.state.execution_manager = exec_manager
     app.state.log_streamer = log_streamer
+    app.state.settings = settings
 
     # register routes + error handlers
     from .api.routes import register_routes
@@ -50,5 +55,10 @@ def create_app(config: Config | None = None) -> FastAPI:
         "MyWorkflow server ready (workflows=%s, executions=%s)",
         config.workflows_dir,
         config.executions_dir,
+    )
+    logger.info(
+        "Loaded settings from %s: concurrency.by_type=%s",
+        config.settings_path,
+        settings.concurrency.by_type,
     )
     return app

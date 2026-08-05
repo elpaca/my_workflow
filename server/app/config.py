@@ -19,12 +19,17 @@ def _default_root() -> Path:
 class Config:
     """Resolved configuration. Immutable snapshot taken at startup."""
 
+    # Runtime root (~/.my_workflow by default). User-editable settings live in
+    # ``<root>/config.json`` (see app.settings.UserSettings).
+    root: Path
     host: str
     port: int
     workflows_dir: Path
     executions_dir: Path
     logs_dir: Path
     server_log: Path
+    # Path to the user settings file (config.json under root).
+    settings_path: Path
 
     @classmethod
     def from_env(cls) -> Config:
@@ -37,12 +42,14 @@ class Config:
         )
         logs_dir = Path(os.environ.get("MY_WORKFLOW_LOGS_DIR", str(root / "logs")))
         return cls(
+            root=root,
             host=host,
             port=port,
             workflows_dir=workflows_dir,
             executions_dir=executions_dir,
             logs_dir=logs_dir,
             server_log=logs_dir / "server.log",
+            settings_path=root / "config.json",
         )
 
     def ensure_dirs(self) -> None:

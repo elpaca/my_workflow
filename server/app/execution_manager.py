@@ -37,6 +37,7 @@ from .errors import (
 )
 from .models import ExecutionLogs, ExecutionState, StageState, Workflow, WorkflowStage
 from .pi_events import PiEventFormatter
+from .settings import UserSettings
 from .workflow_manager import WorkflowManager
 
 logger = logging.getLogger(__name__)
@@ -49,9 +50,12 @@ HEARTBEAT_INTERVAL = 15
 
 
 class ExecutionManager:
-    def __init__(self, config: Config, workflow_manager: WorkflowManager) -> None:
+    def __init__(
+        self, config: Config, workflow_manager: WorkflowManager, settings: UserSettings
+    ) -> None:
         self.config = config
         self.wf_manager = workflow_manager
+        self.settings = settings
         self._executions: dict[str, ExecutionState] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._procs: dict[str, asyncio.subprocess.Process | None] = {}
@@ -61,6 +65,17 @@ class ExecutionManager:
         # use; see _stage_semaphore. Workflow/stage counts are small and stable,
         # so these are never evicted.
         self._semaphores: dict[tuple[str, str], asyncio.Semaphore] = {}
+        # Per-stage-type concurrency semaphores, shared across ALL workflows /
+        # executions. Created eagerly at startup from the loaded user settings
+        # (config.json): at most N stages of a given type may run at once, the
+        # outer guard protecting shared downstream resources (e.g. agent LLM
+        # endpoints) regardless of which workflow produced the request. Types
+        # with no cap (None) get no semaphore. Capacity is fixed at startup;
+        # editing config.json takes effect after a server restart.
+        self._type_semaphores: dict[str, asyncio.Semaphore] = {}
+        for type_, limit in settings.concurrency.by_type.items():
+            if isinstance(limit, int) and limit >= 1:
+                self._type_semaphores[type_] = asyncio.Semaphore(limit)
 
     # ------------------------------------------------------------------
     # lifecycle: startup recovery
@@ -380,19 +395,40 @@ class ExecutionManager:
                     outcome = "cancelled"
                     break
 
-                # Acquire the per-stage concurrency semaphore *before* marking
-                # the stage running: while queued behind the semaphore the
-                # stage stays "pending", so the UI reflects that it has not
-                # actually started. The semaphore is shared across all
-                # executions of this workflow, capping how many may be inside
-                # this stage at once (guards rate-limited agent APIs under
-                # batch runs). Stages without a concurrency limit skip the
-                # acquire/release entirely (sem is None).
-                sem = self._stage_semaphore(wf.id, stage)
+                # Two layered concurrency caps, both acquired *before* the
+                # stage is marked running (so while queued it stays "pending"
+                # and the UI reflects that it has not actually started):
+                #
+                #   1. per-stage (workflow.yaml `concurrency`) -- keyed by
+                #      (workflow_id, stage_id), a finer-grained cap for one
+                #      specific stage.
+                #   2. per-type (config.json `concurrency.by_type`) -- keyed by
+                #      stage.type, the global outer guard across ALL workflows
+                #      (e.g. agent=8 protects rate-limited LLM endpoints).
+                #
+                # The per-stage (more specific) semaphore is acquired first so
+                # stages queued behind their local cap do NOT hold a global
+                # per-type slot that sibling stages of the same type (from
+                # other workflows) could otherwise use. Release is the reverse.
+                # Stages without a given cap skip that acquire/release entirely.
+                sem_stage = self._stage_semaphore(wf.id, stage)
+                sem_type = self._type_semaphore(stage.type)
+                acquired_stage = False
+                acquired_type = False
                 try:
-                    if sem is not None:
-                        await sem.acquire()
-                    # cancellation detected while queued for the semaphore
+                    if sem_stage is not None:
+                        await sem_stage.acquire()
+                        acquired_stage = True
+                    # cancellation detected while queued for the per-stage semaphore
+                    if exec_id in self._cancel_flags:
+                        self._set_stage_status(state, stage.id, "cancelled")
+                        logs_json.record_end(stage.id, "cancelled")
+                        outcome = "cancelled"
+                        break
+                    if sem_type is not None:
+                        await sem_type.acquire()
+                        acquired_type = True
+                    # cancellation detected while queued for the per-type semaphore
                     if exec_id in self._cancel_flags:
                         self._set_stage_status(state, stage.id, "cancelled")
                         logs_json.record_end(stage.id, "cancelled")
@@ -425,8 +461,10 @@ class ExecutionManager:
                         outcome_error = str(err)
                         break
                 finally:
-                    if sem is not None:
-                        sem.release()
+                    if acquired_type and sem_type is not None:
+                        sem_type.release()
+                    if acquired_stage and sem_stage is not None:
+                        sem_stage.release()
 
             state.status = outcome  # type: ignore[assignment]
             state.finished_at = datetime.now()
@@ -697,6 +735,20 @@ class ExecutionManager:
             sem = asyncio.Semaphore(limit)
             self._semaphores[key] = sem
         return sem
+
+    def _type_semaphore(self, stage_type: str) -> asyncio.Semaphore | None:
+        """Return the shared per-type concurrency semaphore for a stage type.
+
+        Semaphores are keyed by stage type and shared across **all** workflows /
+        executions: at most N stages of this type may run concurrently at once,
+        protecting shared downstream resources (e.g. agent LLM endpoints) under
+        batch runs. Returns ``None`` when the type has no cap (unlimited).
+
+        Created eagerly at startup from the loaded user settings
+        (``~/.my_workflow/config.json``). The capacity is fixed at creation;
+        editing the config takes effect after a server restart.
+        """
+        return self._type_semaphores.get(stage_type)
 
     @staticmethod
     def _find_stage(state: ExecutionState, stage_id: str) -> StageState | None:
