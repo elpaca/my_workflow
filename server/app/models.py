@@ -70,6 +70,11 @@ class Workflow(BaseModel):
     name: str  # display name; shown as the primary title in the client
     description: str | None = None
     version: str | None = None
+    # Optional Jinja template (${{ }} ) rendered against the execution inputs /
+    # context at creation time to produce a human-readable execution display
+    # name (stored as ExecutionState.title). Falls back to the execution id when
+    # unset or when rendering fails. e.g. '${{ subtitle_path | basename }}'.
+    execution_title: str | None = None
     inputs: list[WorkflowInput] = Field(default_factory=list)
     stages: list[WorkflowStage]
 

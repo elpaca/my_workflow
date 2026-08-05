@@ -29,6 +29,7 @@ export interface WorkflowStageSummary {
   engine?: string; // agent，默认 "pi"
   model?: string; // agent
   thinking?: string; // agent
+  concurrency?: number; // 跨执行并发上限（信号量），未设置则不限
 }
 
 export interface WorkflowSummary {
@@ -45,6 +46,8 @@ export interface WorkflowDetail {
   name: string;
   description: string | null;
   version: string | null;
+  /** 执行显示名模板（Jinja，服务端渲染）；未设置或渲染失败时客户端回退显示执行 id。 */
+  execution_title: string | null;
   inputs: WorkflowInput[];
   stages: WorkflowStageSummary[];
 }

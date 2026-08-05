@@ -273,6 +273,7 @@ def _wf_detail(wf: Workflow) -> dict:
         "name": wf.name,
         "description": wf.description,
         "version": wf.version,
+        "execution_title": wf.execution_title,
         "inputs": [_input_summary(i) for i in wf.inputs],
         "stages": [_stage_summary(s) for s in wf.stages],
     }

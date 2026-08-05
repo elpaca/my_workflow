@@ -64,10 +64,9 @@ export function ExecutionsList() {
             <table>
               <thead>
                 <tr>
-                  <th>ID</th>
+                  <th>显示名</th>
                   <th>工作流</th>
                   <th>状态</th>
-                  <th>标题</th>
                   <th>创建时间</th>
                 </tr>
               </thead>
@@ -79,14 +78,30 @@ export function ExecutionsList() {
                     onClick={() => navigate(`/execution/${e.id}`)}
                   >
                     <td
-                      className="mono"
                       style={{
-                        maxWidth: 300,
+                        maxWidth: 360,
                         overflow: "hidden",
-                        textOverflow: "ellipsis",
                       }}
                     >
-                      {e.id}
+                      {/* 显示名优先 title（工作流配置的 execution_title 模板渲染结果），
+                          无则回退执行 id；有 title 时另起一行小字显示 id 供定位。 */}
+                      <div
+                        style={{
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {e.title || e.id}
+                      </div>
+                      {e.title && (
+                        <div
+                          className="muted mono"
+                          style={{ fontSize: 11 }}
+                        >
+                          {e.id}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <div>{wfDisplayName(e.workflow_name, e.workflow_id)}</div>
@@ -97,7 +112,6 @@ export function ExecutionsList() {
                     <td>
                       <StatusBadge status={e.status} />
                     </td>
-                    <td>{e.title || ""}</td>
                     <td className="muted">{fmtTime(e.created_at)}</td>
                   </tr>
                 ))}

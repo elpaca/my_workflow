@@ -110,10 +110,26 @@ export function ExecutionDetail({ execId }: { execId: string }) {
         return (
           <div className="exec-detail">
             <div className="row between mb16">
-              <h1 className="mono" style={{ fontSize: 16 }}>
-                {state.id}
-              </h1>
-              <div className="row" style={{ gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                {/* 显示名优先 title，无则回退 id；有 title 时另起一行小字显示 id 供定位。 */}
+                <h1
+                  style={{
+                    fontSize: 16,
+                    margin: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {state.title || state.id}
+                </h1>
+                {state.title && (
+                  <div className="muted mono" style={{ fontSize: 11 }}>
+                    {state.id}
+                  </div>
+                )}
+              </div>
+              <div className="row" style={{ gap: 8, flexShrink: 0 }}>
                 <StatusBadge status={state.status} />
                 {running && (
                   <button
@@ -150,10 +166,6 @@ export function ExecutionDetail({ execId }: { execId: string }) {
                   <span className="muted mono" style={{ fontSize: 11, marginLeft: 6 }}>
                     {state.workflow_id}
                   </span>
-                </div>
-                <div>
-                  <span className="muted">标题：</span>
-                  {state.title || "-"}
                 </div>
                 <div>
                   <span className="muted">创建：</span>

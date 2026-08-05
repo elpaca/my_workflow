@@ -4,6 +4,9 @@ description: |
   输入：subtitle_path（json/ass 字幕文件路径）。
   产物写入 ~/video_summaries/{raw,summary,abstract}/<up>/<title>.md。
 version: "1.0"
+# 执行显示名模板：用字幕文件名作为执行列表中的可辨识名称（而非无意义的执行 id）。
+# basename 过滤器取路径末尾文件名；渲染失败或未设置时客户端回退显示执行 id。
+execution_title: "${{ subtitle_path | basename }}"
 inputs:
   - key: subtitle_path
     description: json/ass 字幕文件路径
@@ -25,6 +28,7 @@ stages:
     prompt: summary.agent.md
     description: 系统重构、结构化总结，完整保留原视频信息
     model: glm-5.2[1m]
+    # concurrency: 3                 # 批量并行执行时限流：同一环节最多 3 个 agent 同时跑，避免 LLM API 并发限制
   - id: abstract
     name: 精炼摘要
     type: agent

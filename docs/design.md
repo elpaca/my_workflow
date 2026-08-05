@@ -260,6 +260,7 @@ stages:                              # 必填，顺序数组
     prompt: raw_record.agent.md      # workflow 目录内的 prompt 文件（支持 ${{ var }} 替换）
     # model: ...                     # 选填，覆盖默认模型
     # thinking: ...                  # 选填，off|minimal|low|medium|high|xhigh|max
+    # concurrency: 3                 # 选填，跨执行并发上限（批量执行时限同一环节最多并行数）
   - id: summary
     type: agent
     prompt: summary.agent.md
@@ -280,6 +281,7 @@ stages:                              # 必填，顺序数组
 | `name` | 是 | 展示名；客户端显示的主标题 |
 | `description` | 否 | 供客户端展示 |
 | `version` | 否 | 版本号 |
+| `execution_title` | 否 | 执行显示名模板（Jinja `${{ }}`），创建执行时针对 `context.json`（含 inputs）渲染，结果存入 `ExecutionState.title` 作为执行列表/详情的可辨识名称；未设置或渲染失败时回退显示执行 id。例：`${{ subtitle_path | basename }}` |
 | `inputs` | 否 | 默认输入键列表（见 §7.1.2） |
 | `stages` | 是 | 顺序环节数组 |
 
@@ -314,6 +316,7 @@ stages:                              # 必填，顺序数组
 | `engine` | agent | 否 | agent 引擎，默认 `pi` |
 | `model` | agent | 否 | 覆盖默认模型 |
 | `thinking` | agent | 否 | 思考强度 |
+| `concurrency` | 全部 | 否 | 跨执行并发上限（正整数）。同一工作流的多个执行并行时，本环节最多同时运行 N 个，用共享信号量实现，防止批量执行时数十个 agent 同时调用 API 触发并发限制。未设置则不限 |
 | `description` | 全部 | 否 | 说明 |
 
 ### 7.4 类型扩展性
@@ -374,8 +377,9 @@ env = jinja2.Environment(
   ```
   run: python process.py --subtitle ${{ subtitle_path | quote }}
   ```
+- **路径取文件名**：提供 `basename` 过滤器（`os.path.basename`），取路径末尾文件名，常用于 `execution_title` 模板生成可读的执行显示名：`${{ subtitle_path | basename }}`。
 - **字面量转义**：需在内容中保留字面 `${{ }}` 时，用 `{% raw %}...{% endraw %}` 包裹（block 定界符保持默认 `{% %}`）。
-- **替换时机**：每个环节执行**前**，服务端读取当前 `context.json` 并渲染该环节的 `run`/`prompt` 模板；因此上游环节写入 `context.json` 的值可被下游模板引用。
+- **替换时机**：每个环节执行**前**，服务端读取当前 `context.json` 并渲染该环节的 `run`/`prompt` 模板；因此上游环节写入 `context.json` 的值可被下游模板引用。`execution_title` 模板在执行创建时（初始 `context.json` 写入后）渲染一次。
 
 **适用范围**：
 - `bash` 类型的 `run` 字段：渲染后经 `bash -c` 执行。
@@ -425,6 +429,14 @@ uv run --project <workflow_dir> -- python <workflow_dir>/<script>
 - 批量执行由客户端循环调用 `POST /api/executions` 实现（见 §17）。
 - 单执行多输入为 Phase 2 表格功能，暂不实现。
 
+### 8.7 跨执行并发限制（stage concurrency）
+
+- 环节可选声明 `concurrency: N`（正整数）。当同一工作流的多个执行并行运行时，该环节最多同时有 N 个在执行，用**共享 `asyncio.Semaphore`** 实现，键为 `(workflow_id, stage_id)`。
+- **初衷**：批量启动数十个执行时，数十个 agent 环节会同时调用 LLM API，易触发供应商并发/速率限制。`concurrency` 给敏感环节（如 `agent`）设一个上限，平滑并发压力。
+- **语义**：信号量在标记环节 `running` **之前**获取；排队期间环节保持 `pending`，UI 如实反映“尚未真正开始”。获取后才置 `running`、拉起子进程；环节结束（成功/失败/取消）后释放。
+- **范围**：限制是 per-(workflow, stage) 的，不同工作流的同名环节互不影响；同一工作流内不同环节各自独立计数。
+- **生命周期**：信号量按需创建并缓存在 `ExecutionManager`，容量在首次创建时固定；修改 `concurrency` 需重启服务端生效（工作流定义变更频率低，(workflow, stage) 键集合很小，无需淘汰）。
+
 ---
 
 ## 9. 执行引擎（asyncio）
@@ -438,6 +450,7 @@ uv run --project <workflow_dir> -- python <workflow_dir>/<script>
   - `_tasks: dict[str, asyncio.Task]` -- 执行任务
   - `_procs: dict[str, asyncio.subprocess.Process]` -- 当前子进程（供取消）
   - `_cancel_flags: set[str]` -- 取消标志
+  - `_semaphores: dict[(workflow_id, stage_id), asyncio.Semaphore]` -- 各环节跨执行并发信号量（见 §8.7）
   - 无需锁：单线程事件循环，同步代码段（不含 `await`）天然原子。
 - uvicorn 单事件循环处理 HTTP 请求；SSE 为 `async` generator + `StreamingResponse`，以 `asyncio.sleep` 轮询日志文件，不占用线程。
 
@@ -522,7 +535,7 @@ class ExecutionState(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     error: str | None = None
-    title: str | None = None
+    title: str | None = None           # 执行显示名：优先用户传入的 title，其次 workflow.execution_title 模板渲染结果；None 时客户端回退显示执行 id
 ```
 
 ### 10.2 持久化
@@ -635,7 +648,7 @@ class ContextRenderError(MyWorkflowError): ...        # 422 模板渲染失败�
   "workflow": "subtitle_summary",                       // workflow 文件夹 id
   "inputs": {"subtitle_path": "/path/to/sub.json"},     // 自由 key-value
   "stage_range": ["extract_text", "raw_record", "summary"],  // 可选，stage id 名单（连续子序列）
-  "title": "可选标签"                                    // 可选
+  "title": "可选标签"                                    // 可选；未传时用 workflow.execution_title 模板渲染，仍无则回退执行 id
 }
 ```
 响应：`ExecutionState`（单条）。
@@ -673,7 +686,7 @@ class ContextRenderError(MyWorkflowError): ...        # 422 模板渲染失败�
 |---|---|
 | **Workflows** | 工作流列表/卡片 -> 详情（stages、说明）；「新建执行」入口 |
 | **New Execution** | 选 workflow（显示 name，次显 id）；**通用 key-value 输入编辑器**：打开时按 workflow 的 `inputs` 预填 key（避免手写），仍可自由增删改；stage range 勾选（按 stage 名）；提交单个执行 |
-| **Executions** | 列表：状态徽标、workflow、时间，可按状态/workflow 筛选 |
+| **Executions** | 列表：显示名（优先 `execution_title` 模板渲染结果，无则回退执行 id）、状态徽标、工作流、时间，可按状态/workflow 筛选 |
 | **Execution Detail** | 阶段时间线 + 状态；实时日志（SSE 经主进程转发）；任意已开始环节均可点击查看其日志（正在运行环节走实时流 tail -f，已结束环节走历史日志）；`context.json` 查看；产物文件浏览 |
 
 ### 14.3 通用输入编辑器
@@ -706,7 +719,7 @@ B站浏览/批量、定时监控、通知、单执行多输入表格——全部
 
 ## 16. 示例工作流 subtitle_summary
 
-> 仅作示例。输入只有 `subtitle_path`（json/ass，在 `workflow.yaml` 的 `inputs` 中声明以便前端预填），up_name/title 由脚本推导并写入 `context.json`，产物路径写死在脚本/prompt。
+> 仅作示例。输入只有 `subtitle_path`（json/ass，在 `workflow.yaml` 的 `inputs` 中声明以便前端预填），up_name/title 由脚本推导并写入 `context.json`，产物路径写死在脚本/prompt。`execution_title: "${{ subtitle_path | basename }}"` 使执行列表以字幕文件名作为显示名（如 `sub.json`）而非无意义的执行 id。
 
 ### 16.1 各环节
 

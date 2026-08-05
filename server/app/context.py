@@ -34,6 +34,10 @@ class ContextManager:
             keep_trailing_newline=True,
         )
         self._env.filters["quote"] = lambda v: shlex.quote(str(v))
+        # basename: take the filename portion of a path (handy for building
+        # human-readable execution titles from path inputs, e.g.
+        # ${{ subtitle_path | basename }}).
+        self._env.filters["basename"] = lambda v: os.path.basename(str(v))
 
     # ------------------------------------------------------------------
     # read / write

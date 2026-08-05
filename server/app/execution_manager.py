@@ -126,20 +126,10 @@ class ExecutionManager:
         logs_dir.mkdir(parents=True, exist_ok=True)
 
         now = datetime.now()
-        state = ExecutionState(
-            id=exec_id,
-            workflow_id=workflow_id,
-            workflow_name=wf.name,
-            inputs=inputs,
-            stage_range=stage_range,
-            stages=[StageState(id=st.id, name=st.name or st.id) for st in wf.stages],
-            work_dir=str(work_dir),
-            exec_dir=str(exec_dir),
-            created_at=now,
-            title=title,
-        )
 
-        # initial context.json (in work/)
+        # initial context.json (in work/) -- written before the title template
+        # is rendered so the template sees exactly what stages see (inputs +
+        # execution metadata).
         ctx = ContextManager(work_dir)
         initial: dict[str, object] = {
             "execution_id": exec_id,
@@ -151,6 +141,31 @@ class ExecutionManager:
             **inputs,
         }
         ctx.write(initial)
+
+        # Display name (state.title) priority:
+        #   1. explicit user-provided title (request body)
+        #   2. workflow's `execution_title` Jinja template rendered against the
+        #      context (e.g. '${{ subtitle_path | basename }}')
+        #   3. None -> the client falls back to showing the execution id
+        # Template rendering is best-effort: a missing variable or syntax
+        # error falls back to None (-> id) rather than failing the whole
+        # execution creation.
+        resolved_title = title
+        if resolved_title is None and wf.execution_title:
+            resolved_title = self._render_execution_title(ctx, wf.execution_title)
+
+        state = ExecutionState(
+            id=exec_id,
+            workflow_id=workflow_id,
+            workflow_name=wf.name,
+            inputs=inputs,
+            stage_range=stage_range,
+            stages=[StageState(id=st.id, name=st.name or st.id) for st in wf.stages],
+            work_dir=str(work_dir),
+            exec_dir=str(exec_dir),
+            created_at=now,
+            title=resolved_title,
+        )
 
         self._write_state(state)
         self._executions[exec_id] = state
@@ -764,6 +779,24 @@ class ExecutionManager:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         rand = secrets.token_hex(3)
         return f"{workflow_id}_{ts}_{rand}"
+
+    @staticmethod
+    def _render_execution_title(ctx: ContextManager, template: str) -> str | None:
+        """Render the workflow's ``execution_title`` template against the
+        execution context.
+
+        Best-effort: any rendering error (missing variable, bad syntax) is
+        logged and returns ``None`` so execution creation still succeeds and
+        the client falls back to showing the execution id. An empty/whitespace
+        result is also treated as ``None``.
+        """
+        try:
+            rendered = ctx.render(template, "<execution_title>")
+        except Exception:
+            logger.exception("Failed to render execution_title template; falling back to id")
+            return None
+        rendered = rendered.strip()
+        return rendered or None
 
     def _validate_stage_range(self, wf: Workflow, stage_range: list[str] | None) -> None:
         if stage_range is None:
