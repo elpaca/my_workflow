@@ -19,10 +19,15 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { createPortal } from "react-dom";
+import { getHistory } from "@/lib/inputHistory";
 
 interface Props {
+  workflowId: string;
   columns: string[];
   rows: string[][];
   onColumnsChange: (columns: string[]) => void;
@@ -66,7 +71,59 @@ function resolveDroppedPath(file: File): string {
   return "";
 }
 
+interface HistoryDropdownProps {
+  anchorRect: DOMRect;
+  filter: string;
+  items: string[];
+  onPick: (v: string) => void;
+}
+
+/**
+ * 历史填充下拉：以 Portal 渲染到 body，避免被表格容器的 overflow:auto 裁剪。
+ * 向下空间不足时自动向上弹出。项 onMouseDown preventDefault 以保持 input 聚焦
+ * （避免触发 onBlur 关闭），点击即填入当前格。
+ */
+function HistoryDropdown({
+  anchorRect,
+  filter,
+  items,
+  onPick,
+}: HistoryDropdownProps) {
+  const f = filter.trim().toLowerCase();
+  const filtered = f
+    ? items.filter((it) => it.toLowerCase().includes(f))
+    : items;
+  const MAX_H = 240;
+  const spaceBelow = window.innerHeight - anchorRect.bottom;
+  const openUp = spaceBelow < MAX_H && anchorRect.top > spaceBelow;
+  const style: CSSProperties = openUp
+    ? { left: anchorRect.left, bottom: window.innerHeight - anchorRect.top }
+    : { left: anchorRect.left, top: anchorRect.bottom };
+  return createPortal(
+    <div className="bg-history-dropdown" style={style}>
+      {filtered.length === 0 ? (
+        <div className="bg-history-empty">无匹配历史</div>
+      ) : (
+        filtered.map((it) => (
+          <button
+            type="button"
+            key={it}
+            className="bg-history-item"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onPick(it)}
+            title={it}
+          >
+            {it}
+          </button>
+        ))
+      )}
+    </div>,
+    document.body,
+  );
+}
+
 export function BatchInputsTable({
+  workflowId,
   columns,
   rows,
   onColumnsChange,
@@ -82,6 +139,24 @@ export function BatchInputsTable({
   const fillDragRef = useRef<FillDrag | null>(null);
   // Enter 末行新增后，待聚焦的目标格
   const pendingFocusRef = useRef<CellPos | null>(null);
+  // 历史填充下拉（聚焦单元格时按 当前列 key 查历史弹出）
+  const [dropdown, setDropdown] = useState<{
+    row: number;
+    col: number;
+    rect: DOMRect;
+  } | null>(null);
+
+  // 历史下拉打开时，滚动 / 窗口尺寸变化即关闭（anchor 位置已失效）
+  useEffect(() => {
+    if (!dropdown) return;
+    const close = () => setDropdown(null);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [dropdown]);
 
   // 让 document 监听器能读到最新值（监听器用 useCallback 固定身份）
   const rowsRef = useRef(rows);
@@ -310,10 +385,17 @@ export function BatchInputsTable({
   }, [onFillMouseMove, onFillMouseUp]);
 
   const onCellKeyDown = (
-    e: React.KeyboardEvent<HTMLInputElement>,
+    e: ReactKeyboardEvent<HTMLInputElement>,
     i: number,
     j: number,
   ) => {
+    if (e.key === "Escape") {
+      if (dropdown) {
+        e.preventDefault();
+        setDropdown(null);
+      }
+      return;
+    }
     if (e.key === "Enter") {
       e.preventDefault();
       if (i + 1 < rows.length) {
@@ -330,6 +412,18 @@ export function BatchInputsTable({
     const lo = Math.min(fillDrag.startRow, fillDrag.endRow);
     const hi = Math.max(fillDrag.startRow, fillDrag.endRow);
     return r >= lo && r <= hi;
+  };
+
+  // 当前下拉的历史项（按 workflowId + 列 key）；空则不渲染
+  const dropdownKey = dropdown ? (columns[dropdown.col] ?? "").trim() : "";
+  const dropdownItems = dropdownKey
+    ? getHistory(workflowId, dropdownKey)
+    : [];
+  const pickHistory = (v: string) => {
+    if (!dropdown) return;
+    updateCell(dropdown.row, dropdown.col, v);
+    setDropdown(null);
+    focusCell(dropdown.row, dropdown.col);
   };
 
   return (
@@ -415,7 +509,20 @@ export function BatchInputsTable({
                       type="text"
                       placeholder="值"
                       value={pad(r)[j] ?? ""}
-                      onFocus={() => setSelected({ row: i, col: j })}
+                      onFocus={(e) => {
+                        setSelected({ row: i, col: j });
+                        const key = (columns[j] ?? "").trim();
+                        if (key && getHistory(workflowId, key).length) {
+                          setDropdown({
+                            row: i,
+                            col: j,
+                            rect: e.currentTarget.getBoundingClientRect(),
+                          });
+                        } else {
+                          setDropdown(null);
+                        }
+                      }}
+                      onBlur={() => setDropdown(null)}
                       onChange={(e) => updateCell(i, j, e.target.value)}
                       onKeyDown={(e) => onCellKeyDown(e, i, j)}
                     />
@@ -438,6 +545,14 @@ export function BatchInputsTable({
       <button type="button" className="btn secondary sm mt8" onClick={addRow}>
         + 添加行
       </button>
+      {dropdown && dropdownItems.length > 0 && (
+        <HistoryDropdown
+          anchorRect={dropdown.rect}
+          filter={pad(rows[dropdown.row] ?? [])[dropdown.col] ?? ""}
+          items={dropdownItems}
+          onPick={pickHistory}
+        />
+      )}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWorkflow, useWorkflows } from "@/api/hooks";
 import { ApiError, api } from "@/api/client";
+import { addHistoryBatch } from "@/lib/inputHistory";
 import { BatchInputsTable } from "./BatchInputsTable";
 import { StagePicker } from "./StagePicker";
 import { useUiStore } from "@/store/ui";
@@ -105,18 +106,24 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
     let ok = 0;
     let fail = 0;
     let firstErr = "";
+    // 记录成功创建的参数值到历史，供下次填充复用。
+    const recorded: { key: string; value: string }[] = [];
     for (const inputs of execInputs) {
       try {
         const body: CreateExecutionBody = { workflow: selectedWf, inputs };
         if (stageRange.length) body.stage_range = stageRange;
         await api.createExecution(body);
         ok++;
+        for (const [k, v] of Object.entries(inputs)) {
+          recorded.push({ key: k, value: v });
+        }
       } catch (e) {
         fail++;
         if (!firstErr) firstErr = e instanceof ApiError ? e.message : String(e);
       }
       setProgress({ ok, fail, total: execInputs.length });
     }
+    if (recorded.length) addHistoryBatch(selectedWf, recorded);
     setSubmitting(false);
     // 逐行直接调 api（非 mutation hook），最后统一失效一次，避免 N 次失效。
     qc.invalidateQueries({ queryKey: ["executions"] });
@@ -180,6 +187,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
           提示：拖入多个文件至单元格可自动扩展多行；选中单元格后拖动右下角填充柄或双击可自动填充。
         </div>
         <BatchInputsTable
+          workflowId={selectedWf}
           columns={columns}
           rows={rows}
           onColumnsChange={setColumns}
