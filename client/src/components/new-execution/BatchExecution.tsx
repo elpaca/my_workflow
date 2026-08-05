@@ -15,8 +15,8 @@ import { ApiError, api } from "@/api/client";
 import { addHistoryBatch } from "@/lib/inputHistory";
 import { BatchInputsTable } from "./BatchInputsTable";
 import { StagePicker } from "./StagePicker";
+import { WorkflowSelect } from "./WorkflowSelect";
 import { useUiStore } from "@/store/ui";
-import { wfDisplayName } from "@/lib/labels";
 import type { CreateExecutionBody } from "@/api/types";
 
 export function BatchExecution({ preselectWf }: { preselectWf: string | null }) {
@@ -171,22 +171,15 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
         <label>
           工作流 <span className="req">*</span>
         </label>
-        <select
+        <WorkflowSelect
+          workflows={workflows}
           value={selectedWf}
-          onChange={(e) => setSelectedWf(e.target.value)}
-        >
-          {workflows.map((w) => (
-            <option key={w.id} value={w.id}>
-              {wfDisplayName(w.name, w.id)} · {w.id} ({w.stage_count} 环节)
-            </option>
-          ))}
-        </select>
+          onChange={setSelectedWf}
+        />
       </div>
 
       <div className="form-group">
-        <label>
-          输入参数 <span className="req">*</span>
-        </label>
+        <label>输入参数</label>
         <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
           提示：拖入多个文件至单元格可自动扩展多行；选中单元格后拖动右下角填充柄或双击可自动填充。
         </div>
@@ -200,7 +193,9 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
       </div>
 
       <div className="form-group">
-        <label>执行环节范围</label>
+        <label>
+          执行环节范围 <span className="req">*</span>
+        </label>
         <StagePicker stages={stages} selected={stageRange} onChange={setStageRange} />
       </div>
 
