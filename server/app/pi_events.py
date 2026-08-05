@@ -39,6 +39,12 @@ class PiEventFormatter:
         self._strip = ansi_strip
         self._text_buf = ""
         self._thinking_open = False
+        # Track whether the agent settled in a failed state (e.g. all auto-retry
+        # attempts exhausted on a 429/API error). pi exits with code 0 even in
+        # this case, so the execution manager consults this flag to mark the
+        # stage failed despite a zero return code.
+        self.agent_failed = False
+        self._last_error: str | None = None
 
     # ------------------------------------------------------------------
     # public
@@ -73,6 +79,11 @@ class PiEventFormatter:
         """Flush buffered partial text; used before out-of-band writes (heartbeats)."""
         self._flush_text()
 
+    @property
+    def last_error(self) -> str | None:
+        """The last API error message seen (for the stage failure reason)."""
+        return self._last_error
+
     # ------------------------------------------------------------------
     # event dispatch
     # ------------------------------------------------------------------
@@ -81,9 +92,6 @@ class PiEventFormatter:
         if t == "agent_start":
             self._flush_text()
             self._write("🤖 agent started\n")
-        elif t == "agent_end":
-            self._flush_text()
-            self._write("🤖 agent finished\n")
         elif t == "turn_start":
             pass
         elif t == "turn_end":
@@ -92,8 +100,6 @@ class PiEventFormatter:
             pass
         elif t == "message_update":
             self._on_message_update(evt)
-        elif t == "message_end":
-            self._flush_text()
         elif t == "tool_execution_start":
             self._flush_text()
             self._write(self._fmt_tool_start(evt))
@@ -110,7 +116,37 @@ class PiEventFormatter:
         elif t == "auto_retry_start":
             self._flush_text()
             self._write(f"↻ retrying (attempt {evt.get('attempt')})…\n")
-        # session / queue_update / compaction_end / auto_retry_end / ... : ignored
+        elif t == "auto_retry_end":
+            # pi's auto-retry concluded. On failure this carries finalError;
+            # record it so the stage is marked failed (pi exits 0 regardless)
+            # and surface the reason in the log instead of going silent.
+            self._flush_text()
+            success = bool(evt.get("success"))
+            if success:
+                self._write("✓ retry succeeded\n")
+            else:
+                self.agent_failed = True
+                err = (
+                    self._compact_error(evt.get("finalError"))
+                    or self._last_error
+                    or "unknown error"
+                )
+                self._write(f"✗ retry exhausted: {err}\n")
+        elif t == "message_end":
+            # Assistant message concluded. If it errored (API 429/auth/quota),
+            # surface the reason so the log explains *why* retries happen.
+            # A successful message clears the last error so a later retry that
+            # succeeds doesn't inherit a stale failure from an earlier attempt.
+            self._flush_text()
+            self._note_message_error(evt.get("message"))
+        elif t == "agent_end":
+            # An agent run ended. If it won't be retried and the last assistant
+            # message errored, the agent has effectively failed.
+            self._flush_text()
+            self._write("🤖 agent finished\n")
+            if evt.get("willRetry") is False and self._last_error:
+                self.agent_failed = True
+        # session / queue_update / compaction_end / ... : ignored
 
     def _on_message_update(self, evt: dict) -> None:
         ame = evt.get("assistantMessageEvent")
@@ -147,6 +183,65 @@ class PiEventFormatter:
         if self._text_buf:
             self._write(self._text_buf + "\n")
             self._text_buf = ""
+
+    # ------------------------------------------------------------------
+    # error extraction (API 429 / auth / quota failures)
+    # ------------------------------------------------------------------
+    def _note_message_error(self, message: object) -> None:
+        """Record an assistant-message error (stopReason == "error").
+
+        pi emits ``message_end`` with ``message.stopReason="error"`` and an
+        ``errorMessage`` when the model API call fails (e.g. HTTP 429 quota
+        exceeded, auth failure). Surface it as a log line and stash the text so
+        the final ``auto_retry_end`` / ``agent_end`` can reuse it. A non-error
+        message clears the stash so a later successful retry doesn't inherit a
+        stale failure from an earlier attempt.
+        """
+        if not isinstance(message, dict):
+            return
+        if message.get("stopReason") != "error":
+            self._last_error = None
+            return
+        err = self._compact_error(message.get("errorMessage"))
+        if not err:
+            return
+        self._last_error = err
+        self._write(f"⚠ API error: {err}\n")
+
+    @staticmethod
+    def _compact_error(raw: object) -> str:
+        """Trim a verbose pi error string to a concise, single-line reason.
+
+        pi's ``errorMessage`` is often a status prefix plus a JSON body, e.g.
+        ``429 {"error":{"code":"AccountQuotaExceeded","message":"..."}}``.
+        Extract the useful bits (HTTP status + code/message) and drop the noisy
+        request id.
+        """
+        if not isinstance(raw, str) or not raw:
+            return ""
+        text = raw.strip()
+        # Try to parse "<status> {<json>}" so we can pull code+message out.
+        space = text.find(" ")
+        status = text[:space] if space != -1 else ""
+        body = text[space + 1 :] if space != -1 else ""
+        if body:
+            try:
+                obj = json.loads(body)
+            except json.JSONDecodeError:
+                obj = None
+            if isinstance(obj, dict):
+                err = obj.get("error")
+                if isinstance(err, dict):
+                    code = err.get("code") or ""
+                    msg = err.get("message") or ""
+                    # Keep the message on one line and drop the request id tail.
+                    msg = msg.split("Request id:")[0].strip()
+                    parts = [p for p in (status, code, msg) if p]
+                    if parts:
+                        return ": ".join(parts)
+        # Fallback: first line, capped.
+        first = text.splitlines()[0] if text else ""
+        return first[:200]
 
     # ------------------------------------------------------------------
     # tool formatting

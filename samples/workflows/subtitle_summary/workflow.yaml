@@ -25,17 +25,21 @@ stages:
     type: agent
     prompt: raw_record.agent.md
     description: 整理格式、纠错别字，生成对话式原始记录，不改内容
-    model: ark-code-latest
+    # model 必须写成 "<provider>/<model_id>" 完整形式：裸 model id（如
+    # "ark-code-latest"）在多个 provider 重名时会被解析到列表首个匹配的
+    # provider，可能命中配额耗尽/失效的那个。此处显式指定 Coding Plan
+    # provider（与 pi 默认 provider 一致，配额独立于 Agent Plan）。
+    model: Volcengine Coding Plan/ark-code-latest
   - id: summary
     name: 结构化总结文章
     type: agent
     prompt: summary.agent.md
     description: 系统重构、结构化总结，完整保留原视频信息
-    model: glm-5.2[1m]
+    model: Volcengine Coding Plan/glm-5.2[1m]
     # concurrency: 3                 # 批量并行执行时限流：同一环节最多 3 个 agent 同时跑，避免 LLM API 并发限制
   - id: abstract
     name: 精炼摘要
     type: agent
     prompt: abstract.agent.md
     description: 200-400 字精炼摘要
-    model: glm-5.2[1m]
+    model: Volcengine Coding Plan/glm-5.2[1m]

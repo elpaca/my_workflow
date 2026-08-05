@@ -644,6 +644,13 @@ class ExecutionManager:
             # type checker since asyncio Process.returncode is int | None.
             rc = proc.returncode if proc.returncode is not None else -1
             raise StageExecutionError(stage.id, rc, tail)
+        # pi exits with code 0 even when every model API call failed and all
+        # auto-retry attempts were exhausted (e.g. a 429 quota error). The
+        # PiEventFormatter tracks that case; treat it as a stage failure so we
+        # don't misleadingly mark an agent stage "completed" with no output.
+        if formatter is not None and formatter.agent_failed:
+            err = formatter.last_error or "agent settled with errors (all retries exhausted)"
+            raise StageExecutionError(stage.id, 0, f"{tail}\n[agent failed: {err}]")
 
     def _build_cmd(
         self, stage: WorkflowStage, wf_dir: Path, ctx: ContextManager

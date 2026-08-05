@@ -121,7 +121,7 @@ Electron 客户端 ──HTTP/SSE(经主进程代理)──> FastAPI 服务端(a
 | **workflow id** | = 文件夹名（yaml 里写 `id` 会被忽略/覆盖）。`name` 是展示名。 |
 | **stage_range** | `POST /api/executions` 可选 `stage id 名单`，必须是 stages 的**连续子序列**，否则 422。不在名单的环节置 `skipped`。 |
 | **context.json** | 位于 `work/` 内，环节 cwd 即 `work/`，故脚本直接 `open("context.json")`。inputs 以顶层键写入；脚本读-改-写（原子写）追加产出；agent 一般只读不改。 |
-| **模板替换** | `bash.run` / `agent.prompt` / `workflow.execution_title` 支持 `${{ var }}`（Jinja2 自定义定界符，`StrictUndefined` 缺失即报错）。过滤器：`quote`(shlex)、`basename`。`script` 类型**不**参与替换。 |
+| **模板替换** | `bash.run` / `agent.prompt` / `workflow.execution_title` 支持 `${{ var }}`（Jinja2 自定义定界符，`StrictUndefined` 缺失即报错）。过滤器：`quote`(shlex)、`basename`(取文件名)、`stem`(去后缀文件名)。`script` 类型**不**参与替换。 |
 | **成败判定** | 所有类型以子进程**返回码**为准：0=completed，非0=failed。失败时看该环节 `logs/{stage_id}.log`。 |
 | **execution_title** | 创建时针对初始 context 渲染一次，存入 `state.title`。优先级：用户传入 title > workflow 模板 > None(客户端回退显示 id)。渲染失败静默回退 None。 |
 | **concurrency** | 两层叠加，均在标记 running 前获取（排队期间保持 pending）。**Layer 1 per-type**（全局，`config.json` 的 `concurrency.by_type`，默认 `agent:8`）：按环节类型跨所有工作流限流。**Layer 2 per-stage**（`workflow.yaml` 的 `concurrency`）：按 `(workflow_id, stage_id)` 限流。先获取 per-stage（更具体）、再获取 per-type（全局），释放相反；两者中较紧的决定实际并发度。容量创建时固定，改配置需重启。 |
@@ -160,7 +160,7 @@ Electron 客户端 ──HTTP/SSE(经主进程代理)──> FastAPI 服务端(a
 
 ### `server/app/context.py` — `ContextManager`
 - 构造时建 Jinja2 `Environment`：`${{ }}` / `}}` 定界符，`StrictUndefined`，
-  `keep_trailing_newline=True`，注册 `quote`/`basename` 过滤器。
+  `keep_trailing_newline=True`，注册 `quote`/`basename`/`stem` 过滤器。
 - `read()` / `write(data)`（原子：写 `.json.tmp` 再 `os.replace`）/ `update(**kwargs)`。
 - `render(template_str, stage_id)` → 缺失变量抛 `ContextRenderError`。
 - `render_file(file_path, stage_id)` → 文件不存在也抛 `ContextRenderError`。
@@ -466,6 +466,16 @@ scripts/install.sh --uninstall-launch
 - **`stage_range` 空列表报错**（"must not be empty"）；必须连续；省略=全部。
 - **pi 必须用 `--mode json`**：服务端靠 `PiEventFormatter` 解析事件流输出实时进度日志；
   若改用其它 mode，日志会静默直到结束（"is it stuck?"）。
+- **agent stage 的 `model` 应写完整 `"<provider>/<model_id>"`**：裸 model id（如 `glm-5.2[1m]`）
+  在多个 provider 重名时，pi 会解析到 `models.json` 中列表首个匹配的 provider，可能命中配额
+  耗尽/失效的那个（实测：裸 `glm-5.2[1m]` 命中 `Volcengine Agent Plan`（配额耗尽 429），而
+  `Volcengine Coding Plan/glm-5.2[1m]` 或省略 `model` 走 `defaultProvider` 才正常）。省略 `model`
+  字段则用 pi 的 `defaultProvider`+`defaultModel`（`~/.pi/agent/settings.json`），最稳妥。
+- **pi 失败仍返回退出码 0**：当模型 API 调用失败且 auto-retry 耗尽（如 429 配额超限），pi 进程
+  仍以退出码 0 结束。`PiEventFormatter` 通过 `auto_retry_end{success:false}` / `agent_end{willRetry:false}`
+  + `message.stopReason=="error"` 检测此情况，置 `agent_failed=True`；`_run_stage` 在 returncode==0
+  时也会检查该标志并抛 `StageExecutionError`，避免误判 "completed" 但无产出。日志会显示
+  `⚠ API error: ...` 与 `✗ retry exhausted: ...`。
 - **`engine` 字段**：目前仅实现 `pi`；其它值抛 `StageExecutionError`（"unknown agent engine"）。
   预留扩展点。
 - **客户端 tsconfig `exactOptionalPropertyTypes`**：构造可选属性对象时不能写 `x: undefined`，
@@ -480,8 +490,8 @@ scripts/install.sh --uninstall-launch
 位于 `samples/workflows/subtitle_summary/`：
 
 - `workflow.yaml`：4 个环节（extract_text[script] → raw_record[agent] → summary[agent]
-  → abstract[agent]）。`execution_title: "${{ subtitle_path | basename }}"` 让执行列表
-  以字幕文件名作显示名。`inputs` 声明 `subtitle_path` 供前端预填。
+  → abstract[agent]）。`execution_title: "${{ up_name }} - ${{ subtitle_path | stem }}"` 让执行列表
+  以 "up名 - 标题（去后缀名）" 作显示名。`inputs` 声明 `subtitle_path` 供前端预填。
 - `extract_text.py`（script 环节范例）：
   - cwd=work/，直接 `open("context.json")` 读 `subtitle_path`。
   - 解析 json（B站 body 数组）/ ass（Dialogue 行，去 `{\...}` 样式）。
