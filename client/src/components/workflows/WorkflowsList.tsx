@@ -35,7 +35,20 @@ export function WorkflowsList() {
                       {w.id}
                     </div>
                   </div>
-                  <span className="badge">{w.stage_count} 环节</span>
+                  <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                    <span className="badge">{w.stage_count} 环节</span>
+                    <button
+                      type="button"
+                      className="wf-new-btn"
+                      title="新建执行"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/new-execution/${w.id}`);
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
                 <div className="card-desc">{w.description || ""}</div>
                 <div className="mt8 muted mono">{w.stage_ids.join(" -> ")}</div>

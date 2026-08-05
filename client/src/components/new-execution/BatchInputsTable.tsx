@@ -540,11 +540,24 @@ export function BatchInputsTable({
               <td className="bg-col-add" />
             </tr>
           ))}
+          <tr className="bg-row-add-row">
+            <td className="bg-row-add">
+              <button
+                type="button"
+                className="bg-add-btn"
+                title="新增行"
+                onClick={addRow}
+              >
+                +
+              </button>
+            </td>
+            {columns.map((_, j) => (
+              <td key={j} />
+            ))}
+            <td />
+          </tr>
         </tbody>
       </table>
-      <button type="button" className="btn secondary sm mt8" onClick={addRow}>
-        + 添加行
-      </button>
       {dropdown && dropdownItems.length > 0 && (
         <HistoryDropdown
           anchorRect={dropdown.rect}

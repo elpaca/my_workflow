@@ -1,11 +1,11 @@
 /**
- * BatchExecution.tsx - 批量新建执行。
+ * BatchExecution.tsx - 新建执行（批量表格输入）。
  *
  * 选择工作流 + 共享环节范围 + 表格输入（每行一个执行，每列一个参数）。
  * 提交时逐行调用 createExecution，显示进度，完成后跳转执行记录。
  *
  * 每行标题由工作流的 execution_title 模板自动渲染（针对该行 inputs），
- * 因此批量场景无需手填标题；若工作流未配置模板则回退显示执行 id。
+ * 因此无需手填标题；若工作流未配置模板则回退显示执行 id。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -41,7 +41,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
     total: number;
   } | null>(null);
   // colWfRef 记录「已为哪个 workflow 预填过列」，避免 detail refetch 覆盖
-  // 用户后续编辑（与 NewExecution 的 kvWfRef 同理）。
+  // 用户后续编辑（与原 NewExecution 的 kvWfRef 同理）。
   const colWfRef = useRef<string | null>(null);
 
   // 初始化选中工作流：优先 preselect，否则第一个
@@ -141,7 +141,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
   if (isLoading) {
     return (
       <>
-        <h1>批量新建执行</h1>
+        <h1>新建执行</h1>
         <div className="empty">加载中…</div>
       </>
     );
@@ -150,7 +150,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
     const msg = error instanceof Error ? error.message : String(error);
     return (
       <>
-        <h1>批量新建执行</h1>
+        <h1>新建执行</h1>
         <div className="error-banner">{msg}</div>
       </>
     );
@@ -158,7 +158,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
   if (!workflows.length) {
     return (
       <>
-        <h1>批量新建执行</h1>
+        <h1>新建执行</h1>
         <div className="error-banner">暂无可用工作流</div>
       </>
     );
@@ -166,9 +166,11 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
 
   return (
     <>
-      <h1>批量新建执行</h1>
+      <h1>新建执行</h1>
       <div className="form-group">
-        <label>工作流</label>
+        <label>
+          工作流 <span className="req">*</span>
+        </label>
         <select
           value={selectedWf}
           onChange={(e) => setSelectedWf(e.target.value)}
@@ -182,7 +184,9 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
       </div>
 
       <div className="form-group">
-        <label>输入参数（每行一个执行，每列一个参数）</label>
+        <label>
+          输入参数 <span className="req">*</span>
+        </label>
         <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
           提示：拖入多个文件至单元格可自动扩展多行；选中单元格后拖动右下角填充柄或双击可自动填充。
         </div>
@@ -196,7 +200,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
       </div>
 
       <div className="form-group">
-        <label>执行环节范围（默认全选；可拖动划选连续范围）</label>
+        <label>执行环节范围</label>
         <StagePicker stages={stages} selected={stageRange} onChange={setStageRange} />
       </div>
 
@@ -207,7 +211,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
       >
         {submitting && progress
           ? `创建中… (${progress.ok + progress.fail}/${progress.total})`
-          : "批量创建并执行"}
+          : "创建并执行"}
       </button>{" "}
       <button className="btn secondary" onClick={() => navigate("/workflows")}>
         取消

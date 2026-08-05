@@ -104,41 +104,36 @@ export function StagePicker({ stages, selected, onChange }: Props) {
   );
 
   return (
-    <>
-      <div className="stage-picker">
-        {stages.map((s, i) => (
-          <Fragment key={s.id}>
-            {i > 0 && (
-              <span
-                className={`sc-arrow${(selStates[i - 1] ?? false) && selStates[i] ? " active" : ""}`}
-                aria-hidden="true"
-              >
-                {"\u2192"}
-              </span>
-            )}
-            <div
-              className={`stage-card${selStates[i] ? " selected" : ""}${
-                dragRange === null && !contiguous && selStates[i] ? " invalid" : ""
-              }`}
-              onMouseDown={(e) => onMouseDown(i, e)}
-              onMouseEnter={() => onMouseEnter(i)}
+    <div className="stage-picker">
+      {stages.map((s, i) => (
+        <Fragment key={s.id}>
+          {i > 0 && (
+            <span
+              className={`sc-arrow${(selStates[i - 1] ?? false) && selStates[i] ? " active" : ""}`}
+              aria-hidden="true"
             >
-              <span className="sc-idx">{i + 1}</span>
-              <div className="sc-body">
-                <div className="sc-name">{s.name || s.id}</div>
-                <div className="sc-meta">
-                  {s.name && <span className="mono">{s.id}</span>}
-                  {s.name && <span className="muted">{" \u00b7 "}</span>}
-                  <span className={`sc-type ${s.type}`}>{s.type}</span>
-                </div>
+              {"\u2192"}
+            </span>
+          )}
+          <div
+            className={`stage-card${selStates[i] ? " selected" : ""}${
+              dragRange === null && !contiguous && selStates[i] ? " invalid" : ""
+            }`}
+            onMouseDown={(e) => onMouseDown(i, e)}
+            onMouseEnter={() => onMouseEnter(i)}
+          >
+            <span className="sc-idx">{i + 1}</span>
+            <div className="sc-body">
+              <div className="sc-name">{s.name || s.id}</div>
+              <div className="sc-meta">
+                {s.name && <span className="mono">{s.id}</span>}
+                {s.name && <span className="muted">{" \u00b7 "}</span>}
+                <span className={`sc-type ${s.type}`}>{s.type}</span>
               </div>
             </div>
-          </Fragment>
-        ))}
-      </div>
-      <div className="muted stage-picker-hint">
-        拖动可划选连续范围，单击可切换单个；选中的环节需为连续子序列，否则提交时将报错。
-      </div>
-    </>
+          </div>
+        </Fragment>
+      ))}
+    </div>
   );
 }

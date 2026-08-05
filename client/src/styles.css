@@ -165,6 +165,31 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
 .badge.cancelled { background: color-mix(in srgb, var(--fg-dim) 22%, transparent); color: var(--fg-dim); }
 .badge.skipped { background: color-mix(in srgb, var(--fg-dim) 22%, transparent); color: var(--fg-dim); }
 
+/* workflow card / detail "new execution" + button */
+.wf-new-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev2);
+  color: var(--accent);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+  flex-shrink: 0;
+}
+.wf-new-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
 /* buttons */
 .btn {
   display: inline-block;
@@ -220,21 +245,10 @@ input[type="text"], textarea, select {
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
 textarea { resize: vertical; min-height: 60px; }
 
-/* key-value editor */
-.kv-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
-.kv-row input { flex: 1; }
-.kv-row .kv-del {
-  background: var(--bg-elev2); border: none; color: var(--red);
-  width: 32px; height: 32px; border-radius: var(--radius); cursor: pointer;
-  font-size: 16px; flex-shrink: 0;
-}
-.kv-row .kv-del:hover { background: var(--red); color: var(--bg); }
-.kv-row .kv-val.drag-over {
-  border-color: var(--accent);
-  background: var(--bg-elev2);
-}
+/* required field marker */
+.req { color: var(--red); margin-left: 2px; }
 
-/* batch inputs grid (批量新建执行 · Excel 风格) */
+/* batch inputs grid (新建执行 · Excel 风格) */
 .batch-grid-wrap {
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -306,6 +320,9 @@ textarea { resize: vertical; min-height: 60px; }
   color: var(--accent); font-size: 16px; cursor: pointer;
 }
 .batch-grid .bg-add-btn:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* 新增行尾行（镜像新增列列：窄行，行号列含 +） */
+.batch-grid tr.bg-row-add-row td { background: var(--bg-elev2); }
+.batch-grid .bg-row-add { width: 34px; text-align: center; position: relative; }
 /* 单元格 */
 .batch-grid .bg-cell { position: relative; }
 .batch-grid .bg-cell input {
@@ -404,7 +421,7 @@ textarea { resize: vertical; min-height: 60px; }
   font-family: "SF Mono", "Menlo", monospace; flex-shrink: 0;
 }
 
-/* stage picker (new-execution 环节范围卡片选择) */
+/* stage picker (新建执行 环节范围卡片选择) */
 .stage-picker {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   user-select: none;
@@ -449,7 +466,6 @@ textarea { resize: vertical; min-height: 60px; }
 .stage-card.selected .sc-idx { background: var(--accent); color: #fff; }
 .stage-card.invalid { border-color: var(--red); }
 .stage-card.invalid .sc-idx { background: var(--red); color: #fff; }
-.stage-picker-hint { font-size: 12px; margin-top: 8px; }
 
 /* timeline */
 .timeline { position: relative; padding-left: 24px; }

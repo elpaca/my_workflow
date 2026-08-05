@@ -24,16 +24,12 @@ export function WorkflowDetail({ wfId }: { wfId: string }) {
               </div>
               <div className="row" style={{ gap: 8 }}>
                 <button
-                  className="btn"
+                  type="button"
+                  className="wf-new-btn"
+                  title="新建执行"
                   onClick={() => navigate(`/new-execution/${wf.id}`)}
                 >
-                  新建执行
-                </button>
-                <button
-                  className="btn secondary"
-                  onClick={() => navigate(`/batch-execution/${wf.id}`)}
-                >
-                  批量新建
+                  +
                 </button>
               </div>
             </div>
