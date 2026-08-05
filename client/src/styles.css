@@ -215,6 +215,17 @@ textarea { resize: vertical; min-height: 60px; }
   background: var(--bg-elev2);
 }
 
+/* batch inputs table (批量新建执行) */
+.batch-table-wrap { overflow-x: auto; }
+.batch-table { min-width: 100%; }
+.batch-table th, .batch-table td { vertical-align: middle; }
+.batch-table th { padding-bottom: 10px; }
+.batch-col-head { display: flex; gap: 4px; align-items: center; }
+.batch-col-head input { min-width: 80px; }
+.batch-col-add { width: 1%; white-space: nowrap; text-align: center; }
+.batch-row-del-head { width: 1%; }
+.batch-row-del { width: 1%; text-align: center; }
+
 /* stage list */
 .stage-list { list-style: none; }
 .stage-item {

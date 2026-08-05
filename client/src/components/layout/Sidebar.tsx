@@ -13,6 +13,7 @@ const NAV_ITEMS = [
   { to: "/workflows", label: "工作流", route: "workflows" },
   { to: "/executions", label: "执行记录", route: "executions" },
   { to: "/new-execution", label: "新建执行", route: "new-execution" },
+  { to: "/batch-execution", label: "批量新建", route: "batch-execution" },
 ];
 
 function ServerStatus() {

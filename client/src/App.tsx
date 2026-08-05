@@ -12,6 +12,7 @@ import { WorkflowsList } from "@/components/workflows/WorkflowsList";
 import { WorkflowDetail } from "@/components/workflows/WorkflowDetail";
 import { ExecutionsList } from "@/components/executions/ExecutionsList";
 import { NewExecution } from "@/components/new-execution/NewExecution";
+import { BatchExecution } from "@/components/new-execution/BatchExecution";
 import { ExecutionDetail } from "@/components/execution-detail/ExecutionDetail";
 
 function WorkflowDetailRoute() {
@@ -23,6 +24,11 @@ function WorkflowDetailRoute() {
 function NewExecutionRoute() {
   const { id } = useParams();
   return <NewExecution preselectWf={id ?? null} />;
+}
+
+function BatchExecutionRoute() {
+  const { id } = useParams();
+  return <BatchExecution preselectWf={id ?? null} />;
 }
 
 function ExecutionDetailRoute() {
@@ -43,6 +49,8 @@ export default function App() {
           <Route path="/workflow/:id" element={<WorkflowDetailRoute />} />
           <Route path="/new-execution" element={<NewExecutionRoute />} />
           <Route path="/new-execution/:id" element={<NewExecutionRoute />} />
+          <Route path="/batch-execution" element={<BatchExecutionRoute />} />
+          <Route path="/batch-execution/:id" element={<BatchExecutionRoute />} />
           <Route path="/executions" element={<ExecutionsList />} />
           <Route path="/execution/:id" element={<ExecutionDetailRoute />} />
           <Route path="*" element={<Navigate to="/workflows" replace />} />
