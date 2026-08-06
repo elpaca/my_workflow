@@ -8,7 +8,7 @@
  *   - 已转换检测：查 subtitle_summary 工作的已完成执行，按标题匹配
  *   - 无字幕视频提示
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -45,7 +45,35 @@ export function UserVideos() {
   const [importing, setImporting] = useState(false);
 
   const videosQ = useBiliUserVideos(uidNum, order, uidNum > 0);
-  const videos = videosQ.data?.videos ?? [];
+  const videos = useMemo(
+    () => videosQ.data?.pages.flatMap((p) => p.videos) ?? [],
+    [videosQ.data],
+  );
+  const total = videosQ.data?.pages[0]?.total ?? 0;
+  const { fetchNextPage, hasNextPage, isFetchingNextPage } = videosQ;
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  // 滚动到底部自动加载下一页。root 设为最近的可滚动祖先（.content），
+  // 配合 rootMargin 提前 300px 触发，体验更流畅。
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    let root: Element | null = el.parentElement;
+    while (root) {
+      if (/(auto|scroll)/.test(getComputedStyle(root).overflowY)) break;
+      root = root.parentElement;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
+          fetchNextPage();
+        }
+      },
+      { root: root as Element | null, rootMargin: "300px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   // 取用户名（从首个视频的 author 字段；列表为空时用 uid）
   const upName = videos[0]?.author ?? `UID ${uidNum}`;
@@ -196,7 +224,7 @@ export function UserVideos() {
           {allSelected ? "取消全选" : "全选"}
         </button>
         <span className="muted" style={{ fontSize: 11 }}>
-          共 {videosQ.data?.total ?? 0} 个投稿
+          共 {total} 个投稿
         </span>
       </div>
 
@@ -222,36 +250,43 @@ export function UserVideos() {
       <QueryState
         isLoading={videosQ.isLoading}
         error={videosQ.error}
-        data={videosQ.data}
+        data={videosQ.isLoading ? undefined : videos}
         empty={videos.length === 0}
         emptyText="该用户暂无投稿视频"
       >
         {() => (
-          <div className={view === "grid" ? "bili-video-grid" : "bili-video-list"}>
-            {videos.map((v) => {
-              const converted = convertedMap.get(sanitizeFn(v.title));
-              const cardProps = {
-                key: v.bvid,
-                video: v,
-                view,
-                selected: selected.has(v.bvid),
-                converted: converted?.status === "completed",
-                convertedRunning:
-                  converted !== undefined &&
-                  (converted.status === "running" ||
-                    converted.status === "pending"),
-                onToggle: () => toggleSelect(v.bvid),
-              };
-              return converted ? (
-                <VideoCard
-                  {...cardProps}
-                  onOpenExec={() => nav.push(`/execution/${converted.id}`)}
-                />
-              ) : (
-                <VideoCard {...cardProps} />
-              );
-            })}
-          </div>
+          <>
+            <div className={view === "grid" ? "bili-video-grid" : "bili-video-list"}>
+              {videos.map((v) => {
+                const converted = convertedMap.get(sanitizeFn(v.title));
+                const cardProps = {
+                  key: v.bvid,
+                  video: v,
+                  view,
+                  selected: selected.has(v.bvid),
+                  converted: converted?.status === "completed",
+                  convertedRunning:
+                    converted !== undefined &&
+                    (converted.status === "running" ||
+                      converted.status === "pending"),
+                  onToggle: () => toggleSelect(v.bvid),
+                };
+                return converted ? (
+                  <VideoCard
+                    {...cardProps}
+                    onOpenExec={() => nav.push(`/execution/${converted.id}`)}
+                  />
+                ) : (
+                  <VideoCard {...cardProps} />
+                );
+              })}
+            </div>
+            {hasNextPage && (
+              <div ref={sentinelRef} className="load-more">
+                {isFetchingNextPage ? "加载中…" : ""}
+              </div>
+            )}
+          </>
         )}
       </QueryState>
     </>

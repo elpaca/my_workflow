@@ -1349,3 +1349,11 @@ input[type="number"].concurrency-input { width: 80px; }
   margin-top: 4px;
   flex-wrap: wrap;
 }
+
+/* 无限滚动加载更多哨兵 */
+.load-more {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--fg-dim);
+  font-size: 12px;
+}

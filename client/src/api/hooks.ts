@@ -10,6 +10,7 @@
  */
 
 import {
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -278,21 +279,25 @@ export function useBiliStatus() {
   });
 }
 
-/** 用户投稿视频。order: pubdate | click | stow。 */
+/** 用户投稿视频。order: pubdate | click | stow。无限滚动分页（pn 递增）。 */
 export function useBiliUserVideos(
   uid: number,
   order: string,
   enabled = true,
 ) {
-  return useQuery<{
-    total: number;
-    videos: import("./types").BiliVideo[];
-  }>({
+  return useInfiniteQuery({
     queryKey: ["bili", "videos", uid, order],
-    queryFn: async () => {
-      const res = await api.bili.getUserVideos(uid, { pn: 1, ps: 30, order });
+    queryFn: async ({
+      pageParam,
+    }): Promise<{ total: number; videos: import("./types").BiliVideo[] }> => {
+      const res = await api.bili.getUserVideos(uid, { pn: pageParam, ps: 30, order });
       if (!res.ok) throw new Error(res.error || "获取视频失败");
       return { total: res.total ?? 0, videos: res.videos ?? [] };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, allPages, lastPageParam) => {
+      const loaded = allPages.reduce((s, p) => s + p.videos.length, 0);
+      return loaded < lastPage.total ? lastPageParam + 1 : undefined;
     },
     enabled,
     staleTime: 60_000,
