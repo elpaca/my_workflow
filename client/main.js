@@ -14,7 +14,11 @@
 const { app, BrowserWindow, Menu, ipcMain, shell, session, nativeTheme } = require("electron");
 const path = require("node:path");
 const http = require("node:http");
+const fs = require("node:fs");
 const { spawn, spawnSync } = require("node:child_process");
+
+// bilibili SDK（CommonJS，与主进程同构）
+const bili = require("@myworkflow/bilibili-sdk");
 
 const SERVER_HOST = process.env.MY_WORKFLOW_HOST || "127.0.0.1";
 const SERVER_PORT = parseInt(process.env.MY_WORKFLOW_PORT || "8765", 10);
@@ -292,13 +296,18 @@ function proxySSE(urlPath, channel, webContents) {
  * - 开发：额外放开 ws://127.0.0.1:5173 与其 http，以支持 Vite HMR。
  */
 function installCsp() {
+  // img-src 放开 bilibili CDN（头像/封面在 *.hdslb.com，API 返回的 pic 有时是 http://）；
+  // data: 供占位图。
+  const imgSrc =
+    "img-src 'self' data: http://*.hdslb.com https://*.hdslb.com http://*.bilibili.com https://*.bilibili.com;";
   const devCsp =
     "default-src 'self'; " +
     "style-src 'self' 'unsafe-inline'; " +
     "script-src 'self' 'unsafe-inline'; " + // Vite dev 用 inline / eval 模块
-    `connect-src 'self' ws://127.0.0.1:5173 http://127.0.0.1:5173;`;
+    `connect-src 'self' ws://127.0.0.1:5173 http://127.0.0.1:5173; ` +
+    imgSrc;
   const prodCsp =
-    "default-src 'self'; style-src 'self' 'unsafe-inline';";
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; " + imgSrc;
   const csp = DEV ? devCsp : prodCsp;
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
@@ -308,6 +317,17 @@ function installCsp() {
       },
     });
   });
+
+  // bilibili CDN 图片防盗链：注入 Referer: https://www.bilibili.com/
+  // （Electron 从 file:// 加载时默认无 Referer，部分 CDN 可能拒；实测 hdslb 不拒，但保险起见注入）
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ["http://*.hdslb.com/*", "https://*.hdslb.com/*", "http://*.bilibili.com/*", "https://*.bilibili.com/*"] },
+    (details, callback) => {
+      callback({
+        requestHeaders: { ...details.requestHeaders, Referer: "https://www.bilibili.com/" },
+      });
+    },
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -559,4 +579,286 @@ ipcMain.handle("api:unsubscribeLogs", async (_event, seq) => {
     ctrl.stop();
     sseControllers.delete(seq);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Bilibili 集成（SDK 调用 + cookie / 收藏持久化）
+// ---------------------------------------------------------------------------
+
+/** 运行时根（与服务端一致：MY_WORKFLOW_HOME 或 ~/.my_workflow）。 */
+const MW_HOME = process.env.MY_WORKFLOW_HOME || path.join(require("node:os").homedir(), ".my_workflow");
+const BILI_FILE = path.join(MW_HOME, "bilibili.json");
+const BILI_SUBS_DIR = path.join(MW_HOME, "bilibili_subtitles");
+
+/** 持久化数据：{ credential, favorites, source }。 */
+function loadBiliData() {
+  try {
+    if (fs.existsSync(BILI_FILE)) {
+      return JSON.parse(fs.readFileSync(BILI_FILE, "utf8"));
+    }
+  } catch (e) {
+    console.error("[bili] 读取 bilibili.json 失败:", e.message);
+  }
+  return { credential: {}, favorites: [], source: "none" };
+}
+
+function saveBiliData(data) {
+  try {
+    fs.mkdirSync(MW_HOME, { recursive: true });
+    fs.writeFileSync(BILI_FILE, JSON.stringify(data, null, 2), "utf8");
+  } catch (e) {
+    console.error("[bili] 写入 bilibili.json 失败:", e.message);
+  }
+}
+
+/** 单例 BilibiliClient（凭据变更时重建）。 */
+let biliClient = null;
+function getBiliClient() {
+  if (biliClient) return biliClient;
+  const { credential } = loadBiliData();
+  biliClient = new bili.BilibiliClient(credential || {});
+  return biliClient;
+}
+
+function resetBiliClient() {
+  biliClient = null;
+}
+
+// 字幕文件名非法字符
+const BILI_FN_ILLEGAL = /[\\\/:*?"<>|\n\r\t]/g;
+function sanitizeFn(s) {
+  return (s || "").replace(BILI_FN_ILLEGAL, "_").trim().slice(0, 80) || "untitled";
+}
+
+/** 规范化 bilibili 图片 URL：补全 protocol-relative（//host）为 https:。 */
+function fixImgUrl(url) {
+  if (typeof url !== "string") return "";
+  if (url.startsWith("//")) return "https:" + url;
+  return url;
+}
+
+// ---- IPC: cookie / 状态 ----
+
+/** 返回 cookie 状态（脱敏）+ 收藏列表。 */
+ipcMain.handle("bili:getStatus", async () => {
+  const data = loadBiliData();
+  const cred = data.credential || {};
+  const hasCookie = !!(cred.sessdata);
+  return {
+    hasCookie,
+    source: data.source || "none",
+    // 脱敏展示：SESSDATA 只看前 8 位
+    sessdataPreview: hasCookie ? String(cred.sessdata).slice(0, 8) + "…" : "",
+    dedeuserid: cred.dedeuserid || "",
+    favorites: (data.favorites || []).map((u) => ({
+      ...u,
+      face: fixImgUrl(u.face),
+    })),
+  };
+});
+
+/** 从本地 Chrome 导入 cookie（macOS）。 */
+ipcMain.handle("bili:importChromeCookie", async () => {
+  try {
+    const cred = bili.getBilibiliCredentialFromChrome();
+    if (!cred.hasSessdata()) {
+      return { ok: false, error: "Chrome 中未找到 bilibili 的 SESSDATA cookie，请先在 Chrome 登录 bilibili.com" };
+    }
+    const data = loadBiliData();
+    data.credential = cred.toJSON();
+    data.source = "chrome";
+    saveBiliData(data);
+    resetBiliClient();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
+/** 手动填 cookie（SESSDATA 为主，可选 bili_jct 等）。 */
+ipcMain.handle("bili:setCookie", async (_event, cookieObj) => {
+  try {
+    const cred = new bili.Credential(cookieObj || {});
+    if (!cred.hasSessdata()) {
+      return { ok: false, error: "SESSDATA 不能为空" };
+    }
+    const data = loadBiliData();
+    data.credential = cred.toJSON();
+    data.source = "manual";
+    saveBiliData(data);
+    resetBiliClient();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
+/** 清除 cookie。 */
+ipcMain.handle("bili:clearCookie", async () => {
+  const data = loadBiliData();
+  data.credential = {};
+  data.source = "none";
+  saveBiliData(data);
+  resetBiliClient();
+  return { ok: true };
+});
+
+// ---- IPC: 收藏用户 ----
+
+ipcMain.handle("bili:addFavorite", async (_event, user) => {
+  const data = loadBiliData();
+  if (!data.favorites) data.favorites = [];
+  const exists = data.favorites.find((u) => u.mid === user.mid);
+  if (!exists) {
+    data.favorites.push({
+      mid: user.mid,
+      name: user.name,
+      face: fixImgUrl(user.face),
+      sign: user.sign || "",
+    });
+    saveBiliData(data);
+  }
+  return { ok: true, favorites: data.favorites };
+});
+
+ipcMain.handle("bili:removeFavorite", async (_event, mid) => {
+  const data = loadBiliData();
+  data.favorites = (data.favorites || []).filter((u) => u.mid !== mid);
+  saveBiliData(data);
+  return { ok: true, favorites: data.favorites };
+});
+
+// ---- IPC: bilibili API 调用 ----
+
+/** 搜索用户。keyword 可为用户名或 uid（纯数字时直接查用户信息）。 */
+ipcMain.handle("bili:searchUsers", async (_event, keyword) => {
+  try {
+    const client = getBiliClient();
+    keyword = String(keyword || "").trim();
+    if (!keyword) return { ok: true, users: [] };
+    // 纯数字 -> 直接当 uid 查用户信息
+    if (/^\d+$/.test(keyword)) {
+      try {
+        const info = await client.user(Number(keyword)).getInfo();
+        return { ok: true, users: [{
+          mid: info.mid,
+          uname: info.name,
+          usign: info.sign,
+          upic: fixImgUrl(info.face),
+          fans: 0,
+          videos: 0,
+          level: info.level,
+        }] };
+      } catch (e) {
+ // uid 查询失败，回退搜索
+      }
+    }
+    const res = await client.searchUsers(keyword);
+    // 规范化头像 URL（搜索 API 返回的 upic 是 // 开头的 protocol-relative）
+    const users = res.users.map((u) => ({ ...u, upic: fixImgUrl(u.upic) }));
+    return { ok: true, users };
+  } catch (e) {
+    const msg = e && e.code === -101
+      ? "未登录或 cookie 失效，请重新获取 cookie"
+      : String((e && e.message) || e);
+    return { ok: false, error: msg, code: e.code };
+  }
+});
+
+/** 获取用户信息。 */
+ipcMain.handle("bili:getUserInfo", async (_event, uid) => {
+  try {
+    const info = await getBiliClient().user(Number(uid)).getInfo();
+    // 规范化头像 URL
+    info.face = fixImgUrl(info.face);
+    info.top_photo = fixImgUrl(info.top_photo);
+    return { ok: true, info };
+  } catch (e) {
+    const msg = e && e.code === -101
+      ? "未登录或 cookie 失效，请重新获取 cookie"
+      : String((e && e.message) || e);
+    return { ok: false, error: msg, code: e.code };
+  }
+});
+
+/** 列出用户投稿视频。order: pubdate | click | stow。 */
+ipcMain.handle("bili:getUserVideos", async (_event, uid, params) => {
+  try {
+    const p = params || {};
+    const res = await getBiliClient().user(Number(uid)).getVideos({
+      pn: p.pn || 1,
+      ps: p.ps || 30,
+      order: p.order || "pubdate",
+    });
+    // 规范化封面 URL（部分返回 // 开头）
+    const videos = res.videos.map((v) => ({ ...v, pic: fixImgUrl(v.pic) }));
+    return { ok: true, total: res.total, videos };
+  } catch (e) {
+    const msg = e && e.code === -101
+      ? "未登录或 cookie 失效，请重新获取 cookie"
+      : String((e && e.message) || e);
+    return { ok: false, error: msg, code: e.code };
+  }
+});
+
+/** 检测一批视频是否有字幕（不下载，仅查字幕列表）。 */
+ipcMain.handle("bili:checkSubtitles", async (_event, bvids) => {
+  const client = getBiliClient();
+  const results = {};
+  await Promise.all((bvids || []).map(async (bvid) => {
+    try {
+      const { subtitles } = await client.video(bvid).getSubtitles();
+      results[bvid] = { hasSubtitle: subtitles.length > 0, count: subtitles.length, subtitles };
+    } catch (e) {
+      results[bvid] = { hasSubtitle: false, count: 0, error: String(e.message || e) };
+    }
+  }));
+  return { ok: true, results };
+});
+
+/**
+ * 批量下载字幕并保存为文件，返回每条结果（含可传给工作流的 subtitle_path）。
+ * 默认选中文 / AI 中文字幕。
+ * 返回 [{ bvid, title, success, subtitlePath?, lan?, lanDoc?, error? }]
+ */
+ipcMain.handle("bili:downloadSubtitles", async (_event, items) => {
+  const client = getBiliClient();
+  fs.mkdirSync(BILI_SUBS_DIR, { recursive: true });
+  const results = [];
+  for (const item of items || []) {
+    const { bvid, title } = item;
+    try {
+      const video = client.video(bvid);
+      // 不指定 lan，用 SDK 默认偏好（ai-zh > zh-CN > 其它中文 > 首条）
+      const dl = await bili.downloadSubtitle(video);
+      if (!dl) {
+        results.push({ bvid, title, success: false, error: "该视频无字幕" });
+        continue;
+      }
+      // 保存为 JSON（含 body 数组 + title 字段，供 extract_text.py 解析标题）
+      const fileName = `${sanitizeFn(title || bvid)}.json`;
+      const filePath = path.join(BILI_SUBS_DIR, fileName);
+      const payload = JSON.stringify({
+        body: dl.content.body,
+        title: title || "",
+      });
+      fs.writeFileSync(filePath, payload, "utf8");
+      results.push({
+        bvid,
+        title,
+        success: true,
+        subtitlePath: filePath,
+        lan: dl.entry.lan,
+        lanDoc: dl.entry.lan_doc,
+      });
+    } catch (e) {
+      // 友好化常见错误：-404「啥都木有」通常是受限视频（充电专属/区域限制）
+      const msg = String((e && e.message) || e);
+      const friendly = e && e.code === -404
+        ? "视频受限，无法获取字幕"
+        : msg;
+      results.push({ bvid, title, success: false, error: friendly });
+    }
+  }
+  return { ok: true, results };
 });

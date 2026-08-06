@@ -40,4 +40,19 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.on(channel, listener);
     return () => ipcRenderer.removeListener(channel, listener);
   },
+
+  /** Bilibili 集成（主进程调 SDK + 持久化 cookie / 收藏）。 */
+  bili: {
+    getStatus: () => ipcRenderer.invoke("bili:getStatus"),
+    importChromeCookie: () => ipcRenderer.invoke("bili:importChromeCookie"),
+    setCookie: (cookieObj) => ipcRenderer.invoke("bili:setCookie", cookieObj),
+    clearCookie: () => ipcRenderer.invoke("bili:clearCookie"),
+    addFavorite: (user) => ipcRenderer.invoke("bili:addFavorite", user),
+    removeFavorite: (mid) => ipcRenderer.invoke("bili:removeFavorite", mid),
+    searchUsers: (keyword) => ipcRenderer.invoke("bili:searchUsers", keyword),
+    getUserInfo: (uid) => ipcRenderer.invoke("bili:getUserInfo", uid),
+    getUserVideos: (uid, params) => ipcRenderer.invoke("bili:getUserVideos", uid, params),
+    checkSubtitles: (bvids) => ipcRenderer.invoke("bili:checkSubtitles", bvids),
+    downloadSubtitles: (items) => ipcRenderer.invoke("bili:downloadSubtitles", items),
+  },
 });

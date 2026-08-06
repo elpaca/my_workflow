@@ -42,9 +42,9 @@ my_workflow/
 │       ├── logging_config.py   # dictConfig：console(INFO+) + 轮转文件(DEBUG+)；taskName 过滤器
 │       └── api/routes.py       # ★ 所有 HTTP 路由 + 全局异常处理 + 文件浏览
 ├── client/                     # Electron 客户端
-│   ├── package.json            # scripts: dev / build / start / typecheck / lint
-│   ├── main.js                 # ★ 主进程：拉起服务端 + HTTP/SSE 代理 + CSP + 窗口
-│   ├── preload.js              # contextBridge 暴露 window.api（request/serverStatus/SSE...）
+│   ├── package.json            # scripts: dev / build / start / typecheck / lint；依赖 @myworkflow/bilibili-sdk
+│   ├── main.js                 # ★ 主进程：拉起服务端 + HTTP/SSE 代理 + CSP + 窗口 + bilibili IPC（SDK 调用 + cookie/收藏持久化）
+│   ├── preload.js              # contextBridge 暴露 window.api（request/serverStatus/SSE.../bili.*）
 │   ├── vite.config.ts          # base:'./'（file:// 友好）；alias @ -> src
 │   ├── tsconfig.json           # strict + exactOptionalPropertyTypes + noUncheckedIndexedAccess
 │   └── src/
@@ -59,13 +59,17 @@ my_workflow/
 │       ├── store/ui.ts         # Zustand：执行列表筛选 / toast / 确认框（纯 UI 状态）
 │       ├── lib/{format,labels}.ts # 时间/耗时/状态文案/wfDisplayName 工具
 │       └── components/
-│           ├── common/{QueryState,StatusBadge}.tsx
-│           ├── layout/{Sidebar,Toasts,ConfirmDialog}.tsx
+│           ├── common/{QueryState,StatusBadge,BackButton}.tsx
+│           ├── layout/{Sidebar,Toasts,ConfirmDialog,ServerConnectionMonitor}.tsx
 │           ├── workflows/{WorkflowsList,WorkflowDetail}.tsx
-│           ├── new-execution/{NewExecution,KvEditor,StagePicker}.tsx
-│           └── executions/{ExecutionsList}.tsx
-│           └── execution-detail/{ExecutionDetail,StageTimeline,CombinedLogViewer,
-│                                  ContextViewer,FileBrowser}.tsx
+│           ├── new-execution/{BatchExecution,BatchInputsTable,StagePicker,WorkflowSelect}.tsx
+│           ├── executions/{ExecutionsList}.tsx
+│           ├── execution-detail/{ExecutionDetail,StageTimeline,CombinedLogViewer,
+│                                  ContextViewer,FileBrowser,ResizableSplit}.tsx
+│           └── bilibili/{BiliHome,UserVideos}.tsx  # B站集成：cookie/搜索/收藏/投稿/字幕导入
+├── bilibili-sdk/               # 独立 TS SDK（仿 bilibili-api-dev 的 user/video/ass）
+│   ├── src/{types,credential,avbv,wbi,http,user,video,subtitle,ass,chrome_cookies,index}.ts
+│   └── dist/                   # CommonJS 输出，供 main.js require
 ├── samples/workflows/subtitle_summary/  # 示例工作流（install.sh 拷到用户目录）
 │   ├── workflow.yaml
 │   ├── extract_text.py         # script 环节样例：解析字幕、更新 context.json
@@ -80,6 +84,8 @@ my_workflow/
 ```
 ~/.my_workflow/
 ├── config.json                # 用户设置（per-type 并发上限等，首启写默认值）
+├── bilibili.json              # B站集成状态（credential + favorites + source），由 Electron 主进程写
+├── bilibili_subtitles/        # 从 B站下载的字幕 JSON（{title}.json，含 body 数组 + title）
 ├── workflows/<workflow_id>/    # workflow 文件夹（uv project + workflow.yaml + 脚本）
 ├── executions/{execution_id}/
 │   ├── work/                   # 该次执行 cwd；含 context.json（阶段间唯一结构化通道）
@@ -301,6 +307,7 @@ _type_semaphores: dict[stage_type, Semaphore] # per-type 全局并发信号量�
   `webContents.send(channel, {event, data})`；`done` 事件 `req.destroy()`。
 - IPC：`api:request` / `api:serverStatus` / `api:restartServer` / `api:subscribeLogs`
   / `api:unsubscribeLogs`。SSE 用自增 `seq` + `sse:logs:<seq>` channel。
+  另有 `bili:*` 系列（见 §6a Bilibili 集成）。
 - CSP：生产严格 `default-src 'self'`；dev 放开 ws/http 5173 支持 HMR。
 - 窗口：macOS `hiddenInset` + `vibrancy: under-window`；其它平台默认标题栏 + 跟随明暗的背景色。
 - `window-all-closed`：macOS 仅隐藏（保留服务端常驻），其它平台 quit。
@@ -309,6 +316,9 @@ _type_semaphores: dict[stage_type, Semaphore] # per-type 全局并发信号量�
 - `contextBridge.exposeInMainWorld("api", {...})`：`request` / `serverStatus` /
   `restartServer` / `getPathForFile`（Electron 32+ 替代已移除的 `File.path`，用于拖拽填路径）
   / `subscribeLogs` / `unsubscribeLogs` / `on`（监听 SSE channel）。
+  另有 `bili` 子对象（`getStatus`/`importChromeCookie`/`setCookie`/`clearCookie`/
+  `addFavorite`/`removeFavorite`/`searchUsers`/`getUserInfo`/`getUserVideos`/
+  `checkSubtitles`/`downloadSubtitles`）。
 
 ### API 层（`client/src/api/`）
 - **`types.ts`**：与服务端 `models.py` 手写对齐的 TS 类型 + `window.api` 全局声明。
@@ -331,7 +341,7 @@ _type_semaphores: dict[stage_type, Semaphore] # per-type 全局并发信号量�
 
 ### 路由（`App.tsx`，hash 模式）
 - `/workflows` / `/workflow/:id` / `/new-execution` / `/new-execution/:id` /
-  `/executions` / `/execution/:id`。默认重定向到 `/workflows`。
+  `/executions` / `/execution/:id` / `/bili` / `/bili/user/:uid`。默认重定向到 `/workflows`。
 
 ### 关键组件
 - **`NewExecution`**：工作流选择 + 标题 + KV 输入（`KvEditor`，支持拖文件填绝对路径）
@@ -349,6 +359,46 @@ _type_semaphores: dict[stage_type, Semaphore] # per-type 全局并发信号量�
 - Vite `base: "./'`（file:// 友好），`outDir: dist/renderer`。alias `@`→`src`（vite + tsconfig 双配置）。
 - tsconfig **极严**：`strict` + `exactOptionalPropertyTypes` + `noUncheckedIndexedAccess`
   + `noUnusedLocals/Parameters`。改客户端代码注意这些会报错。
+
+### 6a. Bilibili 集成（`bilibili-sdk/` + `client` bilibili 模块）
+
+独立 TS SDK（`bilibili-sdk/`）仿 Python `bilibili-api-dev` 的 `user.py` / `video.py` /
+`ass.py`，重写了 WBI 签名、AV↔BV、用户搜索/信息/投稿、字幕获取、ASS 转换。
+**零运行时 npm 依赖**，仅用 Node 全局 `fetch` + `node:crypto` + `node:sqlite`。
+编译为 CommonJS（`dist/`），供 Electron 主进程 `require`。
+
+**`bilibili-sdk/src/` 关键模块**：
+- `wbi.ts`：nav 取 img/sub key -> 派生 mixin_key（OE 排列表）-> `w_rid` 签名（自动缓存 + -403 重试）。
+- `http.ts`：HttpClient（Credential + WBI 缓存 + dm 指纹 + 重试 + `{code,message,data}` 脱壳）。
+- `user.ts`：`search` / `getInfo` / `getVideos`（order: pubdate/click/stow）。
+- `video.ts`：`getInfo` / `getCid` / `getSubtitles` / `fetchSubtitleContent`。
+- `subtitle.ts`：`pickSubtitle`（偏好 ai-zh > zh-CN > 其它中文 > 首条）/ `downloadSubtitle`。
+- `ass.ts`：字幕 JSON -> ASS / SRT / JSON（ASS 结束时间 -0.01s，换行转 `\N`）。
+- `chrome_cookies.ts`：从本地 Chrome 提取 bilibili cookie（macOS，解密 v10）。
+
+**`chrome_cookies.ts` 解密流程**（macOS）：
+1. 拷贝 `~/Library/Application Support/Google/Chrome/Default/Cookies`（SQLite）到临时文件（避锁）。
+2. `security find-generic-password -wa Chrome` 取 Keychain 「Chrome Safe Storage」密码。
+3. `PBKDF2-HMAC-SHA1(pwd, salt='saltysalt', iter=1003, dkLen=16)` 派生 AES-128 密钥。
+4. 加密值前 3 字节是 `v10` 前缀，其余是 AES-128-CBC 密文（IV=16×0x20）。
+5. 解密后前 32 字节是 SHA256 哈希，其余才是真实 cookie 值。
+> 首次调用 `security` 会弹 macOS 授权框，点「始终允许」后续不再提示。
+
+**客户端集成**（`main.js` + `preload.js` + `src/api/` + `src/components/bilibili/`）：
+- 主进程持久化 `~/.my_workflow/bilibili.json`（`{ credential, favorites, source }`），
+  单例 `BilibiliClient`（凭据变更时重建）。字幕下载到 `~/.my_workflow/bilibili_subtitles/{title}.json`。
+- IPC `bili:*` 全部经主进程调 SDK，返回 `{ ok, error?, ...data }` 信封。
+- **`BiliHome`**：三行布局——cookie 状态条（从 Chrome 导入 / 手动填 / 清除）+
+  搜索框（用户名/UID，纯数字直查 acc/info）+ 收藏 UP 主网格（头像 + 用户名 + 星标）。
+- **`UserVideos`**：排序（发布/播放/收藏）+ 视图切换（网格/列表）+ 多选 +
+  「导入字幕工作流」（批量下载中文字幕 -> 创建 `subtitle_summary` 执行）+
+  已转换检测（查 `subtitle_summary` 执行标题匹配 `bilibili - {up} - {title}`）。
+- **字幕导入流程**：`bili:downloadSubtitles` 下载字幕存 JSON（含 `body` + `title` 字段）->
+  渲染层 `api.createExecution({ workflow:'subtitle_summary', inputs:{subtitle_path, up_name},
+  title:'bilibili - {up} - {title}' })`。`extract_text.py` 从 JSON 读 body 数组 + title。
+- **已转换检测**：`useExecutions({workflow_id:'subtitle_summary'})` 查全部执行，
+  客户端按标题 `bilibili - {up} - {title}` 匹配，`slice(2).join(' - ')` 提取视频标题（兼容标题含 `-`）。
+  completed 显示「✓ 已转换」（可点击跳执行），running/pending 显示「转换中…」。
 
 ---
 
@@ -410,6 +460,13 @@ npm start                            # 生产：vite build 后启动 Electron（
 npm run dev                          # 开发：Vite HMR @5173 + Electron（保留服务端跨重启）
 npm run typecheck                    # tsc --noEmit（极严）
 npm run lint                         # eslint src
+```
+
+### Bilibili SDK
+```bash
+cd bilibili-sdk
+npm install                         # 零运行时依赖，仅 typescript/node 类型
+npm run build                       # tsc -> dist/（CommonJS，供 main.js require）
 ```
 
 ### 安装示例 / 开机自启
@@ -534,7 +591,11 @@ scripts/install.sh --uninstall-launch
 | preload 桥接 | `client/preload.js` |
 | 路由表 | `client/src/App.tsx` |
 | 执行详情页 | `client/src/components/execution-detail/ExecutionDetail.tsx` |
-| 新建执行页 | `client/src/components/new-execution/NewExecution.tsx` |
+| 新建执行页（批量表格） | `client/src/components/new-execution/BatchExecution.tsx` |
+| Bilibili 主页（cookie/搜索/收藏） | `client/src/components/bilibili/BiliHome.tsx` |
+| Bilibili 投稿视频列表 | `client/src/components/bilibili/UserVideos.tsx` |
+| Bilibili SDK（WBI/user/video/subtitle/ass/chrome cookie） | `bilibili-sdk/src/*.ts` |
+| Bilibili IPC 处理器 + 持久化 | `client/main.js`（`bili:*` 系列） |
 | 全局样式 | `client/src/styles.css` |
 | 示例工作流 | `samples/workflows/subtitle_summary/` |
 | 安装脚本/launchd | `scripts/install.sh` |

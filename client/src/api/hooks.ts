@@ -214,3 +214,79 @@ export function useDeleteExecution() {
     },
   });
 }
+
+// ---- bilibili ----
+
+/** 主页状态：cookie 状态 + 收藏列表。 */
+export function useBiliStatus() {
+  return useQuery<import("./types").BiliStatus>({
+    queryKey: ["bili", "status"],
+    queryFn: () => api.bili.getStatus(),
+    staleTime: 0,
+  });
+}
+
+/** 用户投稿视频。order: pubdate | click | stow。 */
+export function useBiliUserVideos(
+  uid: number,
+  order: string,
+  enabled = true,
+) {
+  return useQuery<{
+    total: number;
+    videos: import("./types").BiliVideo[];
+  }>({
+    queryKey: ["bili", "videos", uid, order],
+    queryFn: async () => {
+      const res = await api.bili.getUserVideos(uid, { pn: 1, ps: 30, order });
+      if (!res.ok) throw new Error(res.error || "获取视频失败");
+      return { total: res.total ?? 0, videos: res.videos ?? [] };
+    },
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/** 从 Chrome 导入 cookie。 */
+export function useImportChromeCookie() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.bili.importChromeCookie(),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["bili"] }),
+  });
+}
+
+/** 手动填 cookie。 */
+export function useSetBiliCookie() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (cookieObj: Record<string, string>) =>
+      api.bili.setCookie(cookieObj),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["bili"] }),
+  });
+}
+
+/** 清除 cookie。 */
+export function useClearBiliCookie() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.bili.clearCookie(),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["bili"] }),
+  });
+}
+
+/** 收藏 / 取消收藏 UP 主。 */
+export function useToggleFavorite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (vars: {
+      user: import("./types").BiliFavoriteUser;
+      add: boolean;
+    }) => {
+      if (vars.add) return api.bili.addFavorite(vars.user);
+      return api.bili.removeFavorite(vars.user.mid);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["bili", "status"] }),
+  });
+}

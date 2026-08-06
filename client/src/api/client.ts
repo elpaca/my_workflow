@@ -144,4 +144,25 @@ export const api = {
   unsubscribeLogs: (seq: number) => window.api.unsubscribeLogs(seq),
   onLogEvent: (channel: string, cb: (msg: { event: string; data: string }) => void) =>
     window.api.on(channel, cb),
+
+  // ---- bilibili（经主进程调 SDK）----
+  bili: {
+    getStatus: () => window.api.bili.getStatus(),
+    importChromeCookie: () => window.api.bili.importChromeCookie(),
+    setCookie: (cookieObj: Record<string, string>) =>
+      window.api.bili.setCookie(cookieObj),
+    clearCookie: () => window.api.bili.clearCookie(),
+    addFavorite: (user: import("./types").BiliFavoriteUser) =>
+      window.api.bili.addFavorite(user),
+    removeFavorite: (mid: number) => window.api.bili.removeFavorite(mid),
+    searchUsers: (keyword: string) => window.api.bili.searchUsers(keyword),
+    getUserInfo: (uid: number) => window.api.bili.getUserInfo(uid),
+    getUserVideos: (
+      uid: number,
+      params?: { pn?: number; ps?: number; order?: string },
+    ) => window.api.bili.getUserVideos(uid, params),
+    checkSubtitles: (bvids: string[]) => window.api.bili.checkSubtitles(bvids),
+    downloadSubtitles: (items: { bvid: string; title: string }[]) =>
+      window.api.bili.downloadSubtitles(items),
+  },
 };

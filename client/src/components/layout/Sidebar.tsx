@@ -10,7 +10,9 @@ import { NavLink } from "react-router-dom";
 
 const NAV_ITEMS = [
   { to: "/workflows", label: "工作流", route: "workflows" },
+  { to: "/new-execution", label: "新建执行", route: "new-execution" },
   { to: "/executions", label: "执行记录", route: "executions" },
+  { to: "/bili", label: "Bilibili", route: "bili" },
 ];
 
 export function Sidebar() {

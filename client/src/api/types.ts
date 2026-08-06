@@ -148,6 +148,85 @@ export interface FileContentResponse {
   content: string;
 }
 
+// ---- Bilibili 集成 ----
+
+/** Bilibili cookie 状态（脱敏）。 */
+export interface BiliStatus {
+  hasCookie: boolean;
+  source: "chrome" | "manual" | "none";
+  sessdataPreview: string;
+  dedeuserid: string;
+  favorites: BiliFavoriteUser[];
+}
+
+/** 收藏的 UP 主。 */
+export interface BiliFavoriteUser {
+  mid: number;
+  name: string;
+  face: string;
+  sign: string;
+}
+
+/** 搜索结果项（主进程从 SDK 转发）。 */
+export interface BiliSearchedUser {
+  mid: number;
+  uname: string;
+  usign: string;
+  upic: string;
+  fans: number;
+  videos: number;
+  level: number;
+}
+
+/** 用户信息。 */
+export interface BiliUserInfo {
+  mid: number;
+  name: string;
+  face: string;
+  sign: string;
+  level: number;
+}
+
+/** 投稿视频列表项。 */
+export interface BiliVideo {
+  bvid: string;
+  aid: number;
+  title: string;
+  pic: string;
+  /** 发布时间戳（秒）。 */
+  created: number;
+  play: number;
+  video_review: number;
+  review: number;
+  favorites: number;
+  description: string;
+  length: string;
+  comment: number;
+  typeid: number;
+  typename: string;
+  author: string;
+  mid: number;
+}
+
+/** 字幕下载单项结果。 */
+export interface BiliSubtitleResult {
+  bvid: string;
+  title: string;
+  success: boolean;
+  subtitlePath?: string;
+  lan?: string;
+  lanDoc?: string;
+  error?: string;
+}
+
+/** 主进程 IPC 返回的信封。 */
+export interface BiliResult<T> {
+  ok: boolean;
+  error?: string;
+  code?: number;
+  data?: T;
+}
+
 // ---- preload 暴露的 window.api 类型 ----
 
 /** HTTP 代理响应（经主进程）。 */
@@ -183,6 +262,49 @@ interface MyWorkflowApi {
   unsubscribeLogs: (seq: number) => Promise<void>;
   /** 监听某 channel，返回取消监听函数。 */
   on: <T = unknown>(channel: string, cb: (msg: T) => void) => () => void;
+  /** Bilibili 集成。 */
+  bili: {
+    getStatus: () => Promise<BiliStatus>;
+    importChromeCookie: () => Promise<{ ok: boolean; error?: string }>;
+    setCookie: (
+      cookieObj: Record<string, string>,
+    ) => Promise<{ ok: boolean; error?: string }>;
+    clearCookie: () => Promise<{ ok: boolean }>;
+    addFavorite: (
+      user: BiliFavoriteUser,
+    ) => Promise<{ ok: boolean; favorites: BiliFavoriteUser[] }>;
+    removeFavorite: (
+      mid: number,
+    ) => Promise<{ ok: boolean; favorites: BiliFavoriteUser[] }>;
+    searchUsers: (
+      keyword: string,
+    ) => Promise<{
+      ok: boolean;
+      error?: string;
+      users: BiliSearchedUser[];
+    }>;
+    getUserInfo: (
+      uid: number,
+    ) => Promise<{ ok: boolean; error?: string; info?: BiliUserInfo }>;
+    getUserVideos: (
+      uid: number,
+      params?: { pn?: number; ps?: number; order?: string },
+    ) => Promise<{
+      ok: boolean;
+      error?: string;
+      total?: number;
+      videos?: BiliVideo[];
+    }>;
+    checkSubtitles: (
+      bvids: string[],
+    ) => Promise<{
+      ok: boolean;
+      results: Record<string, { hasSubtitle: boolean; count: number }>;
+    }>;
+    downloadSubtitles: (
+      items: { bvid: string; title: string }[],
+    ) => Promise<{ ok: boolean; results: BiliSubtitleResult[] }>;
+  };
 }
 
 declare global {
