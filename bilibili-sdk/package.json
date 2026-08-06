@@ -1,0 +1,24 @@
+{
+  "name": "@myworkflow/bilibili-sdk",
+  "version": "0.1.0",
+  "description": "Bilibili API SDK (TypeScript) — 独立模块，仅依赖 Node 18+ 全局 fetch 与 node:crypto。重点实现用户搜索/投稿列表、视频字幕获取、ASS/SRT 转换。",
+  "license": "MIT",
+  "author": "MyWorkflow",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  },
+  "private": true
+}

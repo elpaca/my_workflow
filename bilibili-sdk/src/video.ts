@@ -1,0 +1,101 @@
+/**
+ * video.ts - 视频相关接口。
+ *
+ * 仿 Python bilibili-api video.py：
+ *   - getInfo(bvid)       -> /x/web-interface/view        （无 WBI）
+ *   - getPages(bvid)      -> /x/player/pagelist            （无 WBI）
+ *   - getSubtitles(bvid)  -> /x/player/wbi/v2              （WBI + dm）
+ *
+ * 字幕获取流程：getInfo 拿 cid -> player/v2 拿 subtitle 列表 -> GET subtitle_url 拿 body。
+ */
+
+import { HttpClient } from "./http";
+import type { VideoInfo, SubtitleEntry, SubtitleContent } from "./types";
+import { isValidBvid, bvidToAid } from "./avbv";
+
+/** 字幕列表查询结果。 */
+export interface SubtitleListResult {
+  /** 视频首个分 P 的 cid（字幕列表基于此）。 */
+  cid: number;
+  /** 字幕条目。 */
+  subtitles: SubtitleEntry[];
+}
+
+export class Video {
+  private client: HttpClient;
+  readonly bvid: string;
+  readonly aid: number;
+  private infoCache: VideoInfo | null = null;
+
+  constructor(client: HttpClient, bvid: string) {
+    if (!isValidBvid(bvid)) {
+      throw new Error(`无效的 bvid: ${bvid}`);
+    }
+    this.client = client;
+    this.bvid = bvid;
+    this.aid = bvidToAid(bvid);
+  }
+
+  /** 获取视频信息（含 cid、pages、stat）。结果会缓存。 */
+  async getInfo(): Promise<VideoInfo> {
+    if (this.infoCache) return this.infoCache;
+    const data = (await this.client.request({
+      url: "https://api.bilibili.com/x/web-interface/view",
+      method: "GET",
+      params: { bvid: this.bvid, aid: this.aid },
+    })) as VideoInfo;
+    this.infoCache = data;
+    return data;
+  }
+
+  /** 获取首个分 P 的 cid（多数视频只有 1 P）。 */
+  async getCid(pageIndex = 0): Promise<number> {
+    const info = await this.getInfo();
+    const page = info.pages[pageIndex];
+    if (!page) {
+      throw new Error(`分 P ${pageIndex} 不存在（共 ${info.pages.length} P）`);
+    }
+    return page.cid;
+  }
+
+  /**
+   * 获取字幕列表（基于首个分 P）。
+   * 需要登录（SESSDATA）才能拿到 AI 自动生成字幕。
+   * @param pageIndex 分 P 索引（0-based）
+   */
+  async getSubtitles(pageIndex = 0): Promise<SubtitleListResult> {
+    const cid = await this.getCid(pageIndex);
+    const data = (await this.client.request({
+      url: "https://api.bilibili.com/x/player/wbi/v2",
+      method: "GET",
+      params: {
+        aid: this.aid,
+        cid,
+        isGaiaAvoided: false,
+        web_location: 1315873,
+      },
+      wbi: true,
+      dm: true,
+    })) as {
+      subtitle?: { subtitles?: SubtitleEntry[] };
+    };
+    const subtitles = data.subtitle?.subtitles ?? [];
+    return { cid, subtitles };
+  }
+
+  /**
+   * 获取指定字幕的内容（body 数组）。
+   * @param subtitleUrl subtitle_url（// 开头的相对路径，会自动补 https:）
+   */
+  async fetchSubtitleContent(subtitleUrl: string): Promise<SubtitleContent> {
+    let url = subtitleUrl;
+    if (!url.startsWith("http")) {
+      url = "https:" + url;
+    }
+    return (await this.client.request({
+      url,
+      method: "GET",
+      raw: true,
+    })) as SubtitleContent;
+  }
+}
