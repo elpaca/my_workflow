@@ -34,6 +34,11 @@ contextBridge.exposeInMainWorld("api", {
   subscribeLogs: (execId, stage, offset) => ipcRenderer.invoke("api:subscribeLogs", execId, stage, offset),
   unsubscribeLogs: (seq) => ipcRenderer.invoke("api:unsubscribeLogs", seq),
 
+  /** 在 Finder 中显示文件夹（macOS）。 */
+  openInFinder: (absPath) => ipcRenderer.invoke("shell:openInFinder", absPath),
+  /** 用 VS Code 打开文件夹（未安装则回退 Finder）。 */
+  openInVSCode: (absPath) => ipcRenderer.invoke("shell:openInVSCode", absPath),
+
   /** 暴露 ipcRenderer.on 供渲染层监听 SSE channel */
   on: (channel, cb) => {
     const listener = (_event, payload) => cb(payload);

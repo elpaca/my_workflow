@@ -23,6 +23,7 @@ import {
   type FileContentResponse,
   type FilesListResponse,
   type LogsResponse,
+  type UpdateWorkflowBody,
   type WorkflowDetail,
   type WorkflowSummary,
 } from "./types";
@@ -64,6 +65,19 @@ export function useWorkflow(id: string | null) {
     enabled: !!id,
     staleTime: 5_000,
     retry: retryFn,
+  });
+}
+
+/** 更新工作流配置：成功后刷新该工作流详情 + 列表。 */
+export function useUpdateWorkflow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { id: string; body: UpdateWorkflowBody }) =>
+      api.updateWorkflow(vars.id, vars.body),
+    onSuccess: (wf, vars) => {
+      qc.setQueryData(qk.workflow(vars.id), wf);
+      qc.invalidateQueries({ queryKey: qk.workflows });
+    },
   });
 }
 

@@ -63,7 +63,33 @@ def register_routes(app: FastAPI) -> None:
     async def get_workflow(wf_id: str, request: Request):
         wf_mgr = request.app.state.workflow_manager
         wf = wf_mgr.load(wf_id)
-        return _wf_detail(wf)
+        return _wf_detail(wf, wf_mgr.workflow_dir(wf_id))
+
+    @app.put("/api/workflows/{wf_id}")
+    async def update_workflow(wf_id: str, request: Request):
+        """Update a workflow's workflow.yaml in place (preserving comments).
+
+        Accepts a full workflow config dict; the folder name stays the
+        authoritative id. Stage add / remove is not supported here (it would
+        imply creating / deleting script or prompt files) -- edit the yaml in
+        an external editor for that.
+        """
+        wf_mgr = request.app.state.workflow_manager
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            raise ValidationError("request body must be a JSON object")
+        if not isinstance(body.get("stages"), list):
+            raise ValidationError("field 'stages' must be a list")
+        inputs = body.get("inputs")
+        if inputs is not None and (
+            not isinstance(inputs, list) or not all(isinstance(i, dict) for i in inputs)
+        ):
+            raise ValidationError("field 'inputs' must be a list of objects")
+        wf = wf_mgr.save(wf_id, body)
+        return _wf_detail(wf, wf_mgr.workflow_dir(wf_id))
 
     # ------------------------------------------------------------------
     # executions
@@ -277,13 +303,14 @@ def _wf_summary(wf: Workflow) -> dict:
     }
 
 
-def _wf_detail(wf: Workflow) -> dict:
+def _wf_detail(wf: Workflow, wf_dir: Path) -> dict:
     return {
         "id": wf.id,
         "name": wf.name,
         "description": wf.description,
         "version": wf.version,
         "execution_title": wf.execution_title,
+        "dir": str(wf_dir),
         "inputs": [_input_summary(i) for i in wf.inputs],
         "stages": [_stage_summary(s) for s in wf.stages],
     }

@@ -61,7 +61,7 @@ my_workflow/
 │       └── components/
 │           ├── common/{QueryState,StatusBadge,BackButton}.tsx
 │           ├── layout/{Sidebar,Toasts,ConfirmDialog,ServerConnectionMonitor}.tsx
-│           ├── workflows/{WorkflowsList,WorkflowDetail}.tsx
+│           ├── workflows/{WorkflowsList,WorkflowDetail,WorkflowStageEditor,WorkflowInputsEditor}.tsx
 │           ├── new-execution/{BatchExecution,BatchInputsTable,StagePicker,WorkflowSelect}.tsx
 │           ├── executions/{ExecutionsList}.tsx
 │           ├── execution-detail/{ExecutionDetail,StageTimeline,CombinedLogViewer,
@@ -178,6 +178,11 @@ Electron 客户端 ──HTTP/SSE(经主进程代理)──> FastAPI 服务端(a
 - `_parse`：yaml 解析 → 强制 `raw["id"]=workflow_id`（文件夹名权威）→ agent 类型
   默认 `engine="pi"` → Pydantic 校验 → 语义校验（inputs 非空/去重、stage 必填字段、
   stage id 唯一）。
+- `workflow_dir(workflow_id)`：返回工作流文件夹绝对路径（供 API 返回 `dir` 字段）。
+- `save(workflow_id, data)`：校验后用 **ruamel.yaml round-trip** 写回 `workflow.yaml`，
+  **保留原有注释/格式**。stages 按 `id` 匹配原地更新字段（type 变更时先清 type-specific
+  keys 再设新字段）；inputs 整表重建。不增删 stage（涉及脚本/prompt 文件）。`_validate`
+  被 load 和 save 复用。模块级 `_apply_to_rt(raw, wf)` 把字段写回 ruamel CommentedMap。
 
 ### `server/app/execution_manager.py` — `ExecutionManager`（★ 引擎核心）
 
@@ -307,6 +312,8 @@ _type_semaphores: dict[stage_type, Semaphore] # per-type 全局并发信号量�
   `webContents.send(channel, {event, data})`；`done` 事件 `req.destroy()`。
 - IPC：`api:request` / `api:serverStatus` / `api:restartServer` / `api:subscribeLogs`
   / `api:unsubscribeLogs`。SSE 用自增 `seq` + `sse:logs:<seq>` channel。
+  另有 `shell:openInFinder` / `shell:openInVSCode`（打开工作流文件夹，VS Code 优先
+  `code` 命令、回退 `open -a "Visual Studio Code"`、再回退 Finder）。
   另有 `bili:*` 系列（见 §6a Bilibili 集成）。
 - CSP：生产严格 `default-src 'self'`；dev 放开 ws/http 5173 支持 HMR。
 - 窗口：macOS `hiddenInset` + `vibrancy: under-window`；其它平台默认标题栏 + 跟随明暗的背景色。
@@ -318,7 +325,7 @@ _type_semaphores: dict[stage_type, Semaphore] # per-type 全局并发信号量�
   / `subscribeLogs` / `unsubscribeLogs` / `on`（监听 SSE channel）。
   另有 `bili` 子对象（`getStatus`/`importChromeCookie`/`setCookie`/`clearCookie`/
   `addFavorite`/`removeFavorite`/`searchUsers`/`getUserInfo`/`getUserVideos`/
-  `checkSubtitles`/`downloadSubtitles`）。
+  `checkSubtitles`/`downloadSubtitles`）与 `openInFinder`/`openInVSCode`。
 
 ### API 层（`client/src/api/`）
 - **`types.ts`**：与服务端 `models.py` 手写对齐的 TS 类型 + `window.api` 全局声明。
@@ -409,7 +416,8 @@ _type_semaphores: dict[stage_type, Semaphore] # per-type 全局并发信号量�
 | GET | `/api/health` | 健康检查（带 request_id） | routes.py |
 | GET | `/api/settings` | 读取生效中的用户设置（per-type 并发上限等，来自 `config.json`，只读） | routes.py |
 | GET | `/api/workflows` | 工作流列表（summary，不含 inputs/完整 stages） | routes.py |
-| GET | `/api/workflows/{id}` | 工作流详情（含 inputs + 完整 stages） | routes.py |
+| GET | `/api/workflows/{id}` | 工作流详情（含 inputs + 完整 stages + dir 绝对路径） | routes.py |
+| PUT | `/api/workflows/{id}` | 更新工作流配置（round-trip 保留 yaml 注释；body 为完整配置） | `exec_mgr`→`wf_mgr.save` |
 | POST | `/api/executions` | 创建并启动执行（body: workflow/inputs/stage_range?/title?）→ 201 + ExecutionState | `exec_mgr.create_execution` |
 | GET | `/api/executions` | 执行列表（?workflow_id&status 过滤） | `list_executions` |
 | GET | `/api/executions/{id}` | 执行详情（完整 state） | `get` |
@@ -539,6 +547,12 @@ scripts/install.sh --uninstall-launch
   要用条件展开 `...(cond ? {x: val} : {})`（见 `hooks.ts` 的 `useResumeExecution`）。
 - **dev 模式保留服务端**：`main.js` 的 `before-quit` 在 `--dev` 下不杀服务端，方便客户端重启。
 - **docs/redoc/openapi 已禁用**：别指望 `/docs` 调试 API，看本文 §7 或 `routes.py`。
+- **workflow.yaml 保存用 ruamel round-trip**：`PUT /api/workflows/{id}` 经
+  `WorkflowManager.save` 用 ruamel.yaml（`typ='rt'`，`indent(mapping=2, sequence=4,
+  offset=2)`）读写，**保留原有注释/格式**。stages 按 `id` 原地更新（type 变更时先清
+  type-specific keys）；None 字段从 yaml 删除键而非写空值（`_set_or_del`）。Pydantic
+  校验仍用 `model_validate`（接受 CommentedMap，但 save 先用纯 dict 校验再 round-trip
+  原文件）。客户端提交体**不要带 `dir`/`id` 字段**（`extra="forbid"` 会拒）。
 
 ---
 
@@ -576,7 +590,7 @@ scripts/install.sh --uninstall-launch
 | 加新环节类型 | `execution_manager._build_cmd`（加 match 分支）+ `models.py` 的 `StageType` + `workflow_manager._validate_stage_fields` |
 | 数据模型 / state.json 格式 | `server/app/models.py`（同步改 `client/src/api/types.ts`） |
 | 模板渲染 / context.json | `server/app/context.py` |
-| workflow 加载/校验 | `server/app/workflow_manager.py` |
+| workflow 加载/校验/保存（保留注释） | `server/app/workflow_manager.py` |
 | pi 事件日志格式 | `server/app/pi_events.py` |
 | SSE 流逻辑 | `server/app/log_streamer.py` |
 | 异常/错误码 | `server/app/errors.py` + `routes.py` 异常处理 |
@@ -591,6 +605,7 @@ scripts/install.sh --uninstall-launch
 | preload 桥接 | `client/preload.js` |
 | 路由表 | `client/src/App.tsx` |
 | 执行详情页 | `client/src/components/execution-detail/ExecutionDetail.tsx` |
+| 工作流详情/编辑页（查看·编辑双模式 + stage accordion） | `client/src/components/workflows/WorkflowDetail.tsx`（+ `WorkflowStageEditor.tsx` / `WorkflowInputsEditor.tsx`） |
 | 新建执行页（批量表格） | `client/src/components/new-execution/BatchExecution.tsx` |
 | Bilibili 主页（cookie/搜索/收藏） | `client/src/components/bilibili/BiliHome.tsx` |
 | Bilibili 投稿视频列表 | `client/src/components/bilibili/UserVideos.tsx` |

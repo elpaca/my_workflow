@@ -21,6 +21,7 @@ import type {
   FilesListResponse,
   LogsResponse,
   RestartResult,
+  UpdateWorkflowBody,
   WorkflowDetail,
   WorkflowSummary,
 } from "./types";
@@ -86,6 +87,10 @@ export const api = {
   getWorkflow: (id: string) =>
     send<WorkflowDetail>("GET", `/api/workflows/${encodeURIComponent(id)}`),
 
+  /** 更新工作流配置（写回 workflow.yaml，服务端保留注释）。 */
+  updateWorkflow: (id: string, body: UpdateWorkflowBody) =>
+    send<WorkflowDetail>("PUT", `/api/workflows/${encodeURIComponent(id)}`, body),
+
   // ---- executions ----
   listExecutions: (params?: { workflow_id?: string; status?: string }) => {
     const qs = new URLSearchParams();
@@ -144,6 +149,10 @@ export const api = {
   unsubscribeLogs: (seq: number) => window.api.unsubscribeLogs(seq),
   onLogEvent: (channel: string, cb: (msg: { event: string; data: string }) => void) =>
     window.api.on(channel, cb),
+
+  // ---- 本地文件夹打开（主进程 shell）----
+  openInFinder: (absPath: string) => window.api.openInFinder(absPath),
+  openInVSCode: (absPath: string) => window.api.openInVSCode(absPath),
 
   // ---- bilibili（经主进程调 SDK）----
   bili: {

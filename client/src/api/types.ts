@@ -17,6 +17,13 @@ export interface WorkflowInput {
   description?: string;
 }
 
+/** 编辑表单内部使用的输入行：全 string，空串 = 未设置（避免 exactOptionalPropertyTypes 下给可选字段赋 null/undefined）。 */
+export interface WorkflowInputForm {
+  key: string;
+  value: string;
+  description: string;
+}
+
 export interface WorkflowStageSummary {
   id: string;
   name: string | null;
@@ -30,6 +37,40 @@ export interface WorkflowStageSummary {
   model?: string; // agent
   thinking?: string; // agent
   concurrency?: number; // 跨执行并发上限（信号量），未设置则不限
+}
+
+// 编辑表单内部使用的 stage 类型。与服务端返回的 WorkflowStageSummary 结构一致，
+// 但可选字段显式包含 undefined（exactOptionalPropertyTypes 下，赋 undefined
+// 需要 "T | undefined" 而非 "?: T"），以表达「未设置」语义。
+export interface WorkflowStageForm {
+  id: string;
+  name: string | null;
+  type: StageType;
+  description: string | null;
+  script: string | undefined;
+  run: string | undefined;
+  prompt: string | undefined;
+  engine: string | undefined;
+  model: string | undefined;
+  thinking: string | undefined;
+  concurrency: number | undefined;
+}
+
+/** 从服务端 summary 转成表单 state（补齐 undefined 字段，便于直接修改）。 */
+export function toStageForm(s: WorkflowStageSummary): WorkflowStageForm {
+  return {
+    id: s.id,
+    name: s.name,
+    type: s.type,
+    description: s.description,
+    script: s.script,
+    run: s.run,
+    prompt: s.prompt,
+    engine: s.engine,
+    model: s.model,
+    thinking: s.thinking,
+    concurrency: s.concurrency,
+  };
 }
 
 export interface WorkflowSummary {
@@ -47,6 +88,18 @@ export interface WorkflowDetail {
   description: string | null;
   version: string | null;
   /** 执行显示名模板（Jinja，服务器渲染）；未设置或渲染失败时客户端回退显示执行 id。 */
+  execution_title: string | null;
+  /** 工作流文件夹绝对路径（供「在 Finder / VS Code 打开」用）。 */
+  dir: string;
+  inputs: WorkflowInput[];
+  stages: WorkflowStageSummary[];
+}
+
+/** PUT /api/workflows/{id} 请求体：完整 workflow 配置（不含 dir/id）。 stages / inputs 用服务端格式（可选字段，按需出现）。 */
+export interface UpdateWorkflowBody {
+  name: string;
+  description: string | null;
+  version: string | null;
   execution_title: string | null;
   inputs: WorkflowInput[];
   stages: WorkflowStageSummary[];
@@ -262,6 +315,10 @@ interface MyWorkflowApi {
   unsubscribeLogs: (seq: number) => Promise<void>;
   /** 监听某 channel，返回取消监听函数。 */
   on: <T = unknown>(channel: string, cb: (msg: T) => void) => () => void;
+  /** 在 Finder 中显示文件夹（macOS）。 */
+  openInFinder: (absPath: string) => Promise<{ ok: boolean; error?: string }>;
+  /** 用 VS Code 打开文件夹（未安装则回退到 Finder）。 */
+  openInVSCode: (absPath: string) => Promise<{ ok: boolean; error?: string }>;
   /** Bilibili 集成。 */
   bili: {
     getStatus: () => Promise<BiliStatus>;

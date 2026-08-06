@@ -582,6 +582,84 @@ ipcMain.handle("api:unsubscribeLogs", async (_event, seq) => {
 });
 
 // ---------------------------------------------------------------------------
+// Shell: open workflow folder in Finder / VS Code
+// ---------------------------------------------------------------------------
+
+/** 在 Finder 中显示文件夹（macOS 用 shell.openPath；其它平台同样可用）。 */
+ipcMain.handle("shell:openInFinder", async (_event, absPath) => {
+  if (!absPath || typeof absPath !== "string") {
+    return { ok: false, error: "路径为空" };
+  }
+  if (!fs.existsSync(absPath)) {
+    return { ok: false, error: "路径不存在：" + absPath };
+  }
+  const result = await shell.openPath(absPath);
+  if (result) {
+    return { ok: false, error: result };
+  }
+  return { ok: true };
+});
+
+/**
+ * 用 VS Code 打开文件夹。优先用 `code` 命令行；若不在 PATH 则回退到
+ * `open -a "Visual Studio Code"`；再失败则回退到 Finder。
+ */
+ipcMain.handle("shell:openInVSCode", async (_event, absPath) => {
+  if (!absPath || typeof absPath !== "string") {
+    return { ok: false, error: "路径为空" };
+  }
+  if (!fs.existsSync(absPath)) {
+    return { ok: false, error: "路径不存在：" + absPath };
+  }
+  const codePath = findExecutable("code");
+  if (codePath) {
+    try {
+      const child = spawn(codePath, [absPath], { detached: true, stdio: "ignore" });
+      child.unref();
+      return { ok: true };
+    } catch (e) {
+      // 落到下面的 open -a 回退
+    }
+  }
+  // macOS: open -a "Visual Studio Code"
+  if (process.platform === "darwin") {
+    try {
+      const res = spawnSync("open", ["-a", "Visual Studio Code", absPath], {
+        encoding: "utf8",
+      });
+      if (res.status === 0) return { ok: true };
+      return { ok: false, error: res.stderr || "无法启动 Visual Studio Code" };
+    } catch (e) {
+      // 落到 Finder 回退
+    }
+  }
+  // 回退：打开 Finder
+  const result = await shell.openPath(absPath);
+  return result ? { ok: false, error: result } : { ok: true };
+});
+
+/**
+ * 在扩展 PATH（~/.local/bin、/usr/local/bin、/opt/homebrew/bin）中查找可执行文件。
+ * 返回找到的绝对路径，找不到返回 null。
+ */
+function findExecutable(name) {
+  const { homedir } = require("node:os");
+  const extraPaths = [
+    path.join(homedir(), ".local", "bin"),
+    "/usr/local/bin",
+    "/opt/homebrew/bin",
+  ];
+  const envPath = extraPaths.join(":") + ":" + (process.env.PATH || "");
+  const which = spawnSync("which", [name], {
+    env: { ...process.env, PATH: envPath },
+  });
+  if (which.status === 0 && which.stdout.toString().trim()) {
+    return which.stdout.toString().trim();
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Bilibili 集成（SDK 调用 + cookie / 收藏持久化）
 // ---------------------------------------------------------------------------
 

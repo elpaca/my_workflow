@@ -466,6 +466,74 @@ textarea { resize: vertical; min-height: 60px; }
   font-family: "SF Mono", "Menlo", monospace; flex-shrink: 0;
 }
 
+/* ---- 工作流编辑（WorkflowDetail 编辑模式）---- */
+
+/* 表单字段：标签在上，输入在下。 */
+.form-field {
+  display: flex; flex-direction: column; gap: 4px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+.form-field > span {
+  font-size: 12px; color: var(--fg-dim);
+}
+.form-field .muted { font-weight: 400; }
+/* 两列表单网格（名称/类型、模型/思考级别等并排）。 */
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 16px;
+}
+
+/* 环节 accordion 列表。 */
+.wf-stages-edit-list { padding: 4px 0; }
+.wf-stage-edit {
+  border-bottom: 1px solid var(--border);
+}
+.wf-stage-edit:last-child { border-bottom: none; }
+.wf-stage-edit-head {
+  display: flex; align-items: center; gap: 12px;
+  width: 100%;
+  padding: 8px 4px;
+  background: transparent; border: none; cursor: pointer;
+  color: var(--fg); text-align: left;
+  border-radius: var(--radius);
+  transition: background 0.12s;
+}
+.wf-stage-edit-head:hover { background: var(--bg-elev2); }
+.wf-stage-edit.expanded .wf-stage-edit-head { background: var(--bg-elev2); }
+/* 复用 .stage-idx / .stage-name / .stage-id / .stage-type / .stage-concurrency */
+.wf-stage-edit-head .stage-name { color: var(--fg); }
+.wf-stage-edit-head .stage-id { margin-left: 0; }
+.wf-stage-edit-head .stage-type { margin-left: auto; }
+.wf-stage-caret {
+  margin-left: 4px; color: var(--fg-dim); font-size: 12px;
+  transition: transform 0.15s; flex-shrink: 0;
+}
+.wf-stage-caret.open { transform: rotate(180deg); }
+.wf-stage-edit-body {
+  padding: 4px 4px 12px 36px; /* 与 head 内容对齐（idx 宽度 + gap）*/
+}
+.wf-stages-edit-hint {
+  font-size: 12px; padding: 12px 4px 4px;
+}
+
+/* inputs 编辑器（行式表格）。 */
+.wf-inputs-edit { display: flex; flex-direction: column; gap: 8px; }
+.wf-inputs-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.4fr 28px;
+  gap: 8px; align-items: center;
+}
+.wf-inputs-head {
+  font-size: 12px; color: var(--fg-dim); padding-bottom: 2px;
+}
+.wf-inputs-row input { font-size: 13px; }
+.wf-inputs-del { font-size: 14px; color: var(--fg-dim); }
+.wf-inputs-del:hover { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.wf-inputs-empty { font-size: 13px; padding: 4px 0; }
+.wf-inputs-add { align-self: flex-start; margin-top: 4px; }
+
 /* stage picker (新建执行 环节范围卡片选择) */
 .stage-picker {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
