@@ -1,30 +1,26 @@
 /**
  * BackButton.tsx - 左上角返回按钮（macOS 原生 chevron-left）。
  *
- * 优先返回浏览历史的上一页（如从工作流详情进新建执行 -> 返回详情）；
- * 直接打开 / 刷新本页时无上一页（history idx 为 0），回退到传入的默认页。
- * 详情/表单页统一用它，保持与执行详情页一致的视觉。
+ * 仅在存在浏览历史（上一页）时显示；直接打开 / 刷新本页时历史栈起点
+ * idx 为 0，没有上一页可回，此时隐藏按钮。详情/表单页统一用它，
+ * 保持与执行详情页一致的视觉。
  */
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-export function BackButton({
-  to,
-  label = "返回",
-}: {
-  to: string;
-  label?: string;
-}) {
+export function BackButton({ label = "返回" }: { label?: string }) {
   const navigate = useNavigate();
+  // 组件挂载时判断一次：React Router v6 在 window.history.state 存
+  // { usr, key, idx }；idx 为 0 表示本页是历史栈起点，没有上一页可回。
+  const [hasHistory] = useState(() => {
+    const state = window.history.state as { idx?: number } | null;
+    return !!state && typeof state.idx === "number" && state.idx > 0;
+  });
+  if (!hasHistory) return null;
   return (
     <button
       className="icon-btn"
-      onClick={() => {
-        // React Router v6 在 window.history.state 存 { usr, key, idx }；
-        // idx 为 0 表示本页是历史栈起点，没有上一页可回。
-        const state = window.history.state as { idx?: number } | null;
-        if (state && typeof state.idx === "number" && state.idx > 0) navigate(-1);
-        else navigate(to);
-      }}
+      onClick={() => navigate(-1)}
       title={label}
       aria-label={label}
     >

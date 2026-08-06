@@ -24,7 +24,7 @@ import type { CreateExecutionBody } from "@/api/types";
 function NewExecHeader() {
   return (
     <div className="row mb16" style={{ gap: 10, alignItems: "center" }}>
-      <BackButton to="/workflows" />
+      <BackButton />
       <h1 style={{ margin: 0 }}>新建执行</h1>
     </div>
   );
