@@ -32,7 +32,9 @@ function NewExecutionRoute() {
 function ExecutionDetailRoute() {
   const { id } = useParams();
   if (!id) return <Navigate to="/executions" replace />;
-  return <ExecutionDetail execId={id} />;
+  // key=id：切换到不同执行时整体重挂，重置 stageLog / tab / userPicked 等本地
+  // 状态，避免上一个执行选中的环节 id 残留到新执行（可能不存在 -> 空日志）。
+  return <ExecutionDetail key={id} execId={id} />;
 }
 
 export default function App() {

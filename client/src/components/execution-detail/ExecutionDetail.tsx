@@ -69,7 +69,8 @@ export function ExecutionDetail({ execId }: { execId: string }) {
   }, [data]);
 
   // 自动跟随当前运行环节：默认选中 current_stage，当它切换到下一个环节时自动
-  // 把日志切到新环节。仅当用户手动点选了非当前运行环节时停止跟随。
+  // 把选中阶段切到新环节。用户点选非当前运行环节 -> 停止跟随；再次点选当前运行
+  // 环节 -> 恢复跟随。
   const userPickedRef = useRef(false);
   useLayoutEffect(() => {
     if (!data || userPickedRef.current) return;
@@ -80,8 +81,11 @@ export function ExecutionDetail({ execId }: { execId: string }) {
       data.stages[0]?.id ??
       null;
     if (target && target !== stageLog) {
+      // 仅首次选中（stageLog 由 null -> 具体 stage）时切到日志 tab；之后环节流转
+      // 自动跟随只更新选中阶段，不强行切 tab，避免用户在看上下文 / 文件时被拽走。
+      const initial = stageLog === null;
       setStageLog(target);
-      setTab("execution");
+      if (initial) setTab("execution");
     }
   }, [data, stageLog]);
 
@@ -220,11 +224,12 @@ export function ExecutionDetail({ execId }: { execId: string }) {
                 <div className="card exec-stage-card">
                   <StageTimeline
                     state={state}
+                    selectedStageId={stageLog}
                     resumable={!running}
                     onResume={onResume}
                     onViewStageLog={(sid) => {
-                      // 手动点选非当前运行环节 -> 停止自动跟随；点选当前运行环节则保持跟随。
-                      if (state.current_stage !== sid) userPickedRef.current = true;
+                      // 点选当前运行环节 -> 恢复自动跟随；点选其它环节 -> 停止跟随。
+                      userPickedRef.current = state.current_stage !== sid;
                       setStageLog(sid);
                       setTab("execution");
                     }}

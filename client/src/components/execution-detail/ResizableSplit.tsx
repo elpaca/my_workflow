@@ -10,13 +10,16 @@
  *     而非 setPointerCapture：后者在拖到边界、指针移出分隔条等情况下可能漏掉
  *     pointerup，导致 dragging 卡在 true、蓝线常亮。window 监听保证拖动结束必触发。
  *   - 比例以 0-1 存储（首 pane 占比），窗口 resize 时按比例自适应。
+ *   - 持久化只记用户手动设定值（拖拽 / 键盘），内容高度变化导致的自动 clamp
+ *     不回写记忆值--显示按当前约束 clamp，但记忆保留原值，以便以后内容变高
+ *     时仍能恢复用户偏好。
  *   - 首/次 pane 均有像素级最小尺寸约束（minFirst/minSecond），拖拽时 clamp。
  *   - maxFirst（可选）：首 pane 最大尺寸（px），拖拽与初始化都不会超过--用于
  *     「首 pane 内容有限，往下拖到刚好容纳内容即停止，避免留白」的场景。
  *   - 拖拽期间给 body 设 cursor + user-select:none，防止选中页面文字。
  *   - 支持键盘：聚焦分隔条后用方向键微调（无障碍）。
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** 读取 localStorage 中的比例（0-1）；无效或不可用返回 null。 */
 function readSavedRatio(key: string): number | null {
@@ -68,9 +71,17 @@ export function ResizableSplit({
   children,
 }: ResizableSplitProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [ratio, setRatio] = useState(() =>
+  // 用户手动设定的比例（持久化记忆值）。仅在拖拽 / 键盘调节时改变；不因内容高度
+  // 变化导致的自动 clamp 而改写——避免「每次内容变化都重写记录」。
+  const [storedRatio, setStoredRatio] = useState(() =>
     storageKey ? (readSavedRatio(storageKey) ?? initialRatio) : initialRatio,
   );
+  // 实际显示比例：在当前约束下对 storedRatio 取 clamp。内容变高/变矮只影响
+  // 显示，不回写 storedRatio——「记忆高度比当前最大高度大就取当前最大高度，
+  // 但不缩小记忆高度，以使以后再遇到高上半部分时仍保留记忆」。
+  const [ratio, setRatio] = useState(storedRatio);
+  // 标记用户是否手动调节过：仅手动后才允许写 localStorage，避免初始化即落盘。
+  const userTouchedRef = useRef(false);
   const [dragging, setDragging] = useState(false);
 
   const isVertical = direction === "vertical";
@@ -94,17 +105,21 @@ export function ResizableSplit({
     [isVertical, minFirst, maxFirst, minSecond],
   );
 
-  // minFirst / maxFirst 变化时（含首次测得 maxFirst）重新 clamp 当前比例，
-  // 保证初始或约束收紧时不会停留在违规比例上。
-  useEffect(() => {
-    setRatio((r) => clampRatio(r));
-  }, [clampRatio]);
+  // 显示比例 = clamp(storedRatio)。storedRatio 变化（手动）或约束变化（maxFirst
+  // 等内容高度变化）时重算。注意：这里只更新显示用 ratio，绝不回写 storedRatio
+  // ——内容变矮导致 clamp 收紧时，记忆值保持不变，等以后内容变高仍能恢复。
+  useLayoutEffect(() => {
+    setRatio(clampRatio(storedRatio));
+  }, [storedRatio, clampRatio]);
 
-  // 持久化：拖拽中不写（频繁变化），拖拽结束（dragging->false）或键盘调节后写。
-  // 读出的值仍受上面的 clamp 约束，内容变化导致 clamp 时也会更新存储。
+  // 持久化：仅当用户手动调节过（userTouchedRef）且不在拖拽中时写。自动 clamp
+  // （约束变化）不会触发，因为 storedRatio 不变；拖拽中频繁变化也暂不写，待
+  // pointerup（dragging->false）落盘最终值。
   useEffect(() => {
-    if (storageKey && !dragging) writeSavedRatio(storageKey, ratio);
-  }, [ratio, dragging, storageKey]);
+    if (storageKey && userTouchedRef.current && !dragging) {
+      writeSavedRatio(storageKey, storedRatio);
+    }
+  }, [storedRatio, dragging, storageKey]);
 
   // 拖拽：dragging 为 true 时在 window 上监听 pointermove/pointerup。
   // 用 window 而非 setPointerCapture，确保指针移出分隔条或拖到边界时仍能收到
@@ -118,7 +133,8 @@ export function ResizableSplit({
       const offset = isVertical ? e.clientY - rect.top : e.clientX - rect.left;
       const size = isVertical ? rect.height : rect.width;
       if (size <= 0) return;
-      setRatio(clampRatio(offset / size));
+      userTouchedRef.current = true;
+      setStoredRatio(clampRatio(offset / size));
     };
     const onUp = () => setDragging(false);
     window.addEventListener("pointermove", onMove);
@@ -137,10 +153,12 @@ export function ResizableSplit({
       const decreaseKey = isVertical ? "ArrowUp" : "ArrowLeft";
       const increaseKey = isVertical ? "ArrowDown" : "ArrowRight";
       if (e.key === decreaseKey) {
-        setRatio((r) => clampRatio(r - step));
+        userTouchedRef.current = true;
+        setStoredRatio((r) => clampRatio(r - step));
         e.preventDefault();
       } else if (e.key === increaseKey) {
-        setRatio((r) => clampRatio(r + step));
+        userTouchedRef.current = true;
+        setStoredRatio((r) => clampRatio(r + step));
         e.preventDefault();
       }
     },

@@ -10,6 +10,8 @@ import { fmtDuration, fmtTime } from "@/lib/format";
 
 interface Props {
   state: ExecutionState;
+  /** 当前选中的环节 id（下方日志页展示其内容）；对应时间线条目加粗高亮。 */
+  selectedStageId?: string | null;
   onViewStageLog: (stageId: string) => void;
   /** 执行已结束（非 running/pending）：失败/取消的环节可重跑。 */
   resumable?: boolean;
@@ -17,7 +19,7 @@ interface Props {
   onResume?: (stageId: string) => void;
 }
 
-export function StageTimeline({ state, onViewStageLog, resumable, onResume }: Props) {
+export function StageTimeline({ state, selectedStageId, onViewStageLog, resumable, onResume }: Props) {
   return (
     <div className="timeline">
       {state.stages.map((s) => {
@@ -33,7 +35,7 @@ export function StageTimeline({ state, onViewStageLog, resumable, onResume }: Pr
           s.status !== "skipped";
         return (
           <div
-            className={`tl-item ${s.status}${clickable ? " clickable" : ""}`}
+            className={`tl-item ${s.status}${clickable ? " clickable" : ""}${s.id === selectedStageId ? " selected" : ""}`}
             key={s.id}
             role={clickable ? "button" : undefined}
             tabIndex={clickable ? 0 : undefined}
@@ -53,7 +55,7 @@ export function StageTimeline({ state, onViewStageLog, resumable, onResume }: Pr
               <div>
                 {s.name ? (
                   <>
-                    <span>{s.name}</span>
+                    <span className="tl-name">{s.name}</span>
                     <span
                       className="mono"
                       style={{ color: "var(--fg-dim)" }}
@@ -64,7 +66,7 @@ export function StageTimeline({ state, onViewStageLog, resumable, onResume }: Pr
                   </>
                 ) : (
                   <span
-                    className="mono"
+                    className="tl-name mono"
                     style={{ color: "var(--accent)" }}
                   >
                     {s.id}
