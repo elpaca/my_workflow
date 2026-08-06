@@ -35,7 +35,8 @@ export interface SubtitleListResult {
 export class Video {
   private client: HttpClient;
   readonly bvid: string;
-  readonly aid: number;
+  /** aid。构造时由 bvidToAid 估算（对新 bvid 可能不准），getInfo 后用接口返回的真实值覆盖。 */
+  aid: number;
   private infoCache: VideoInfo | null = null;
 
   constructor(client: HttpClient, bvid: string) {
@@ -44,6 +45,8 @@ export class Video {
     }
     this.client = client;
     this.bvid = bvid;
+    // 仅作初始估算；bilibili 对较新视频（aid 超过传统范围）启用了带校验位的新 bvid 编码，
+    // 传统算法算出的 aid 可能与真实值不符。getInfo 后会用接口返回的真实 aid 覆盖。
     this.aid = bvidToAid(bvid);
   }
 
@@ -55,6 +58,8 @@ export class Video {
       method: "GET",
       params: { bvid: this.bvid, aid: this.aid },
     })) as VideoInfo;
+    // 用接口返回的真实 aid 覆盖估算值（修正新 bvid 算法偏差）
+    this.aid = data.aid;
     const normalized: VideoInfo = {
       ...data,
       pic: normalizeBiliUrl(data.pic),
@@ -88,6 +93,9 @@ export class Video {
       url: "https://api.bilibili.com/x/player/wbi/v2",
       method: "GET",
       params: {
+        // 传 bvid（原始值，恒正确）。aid 在新 bvid 编码下可能算错，仅作辅助；
+        // 实测部分视频仅凭 aid 会返回 -404「啥都木有」，bvid 必不可少。
+        bvid: this.bvid,
         aid: this.aid,
         cid,
         isGaiaAvoided: false,
