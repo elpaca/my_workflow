@@ -22,6 +22,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { getHistory } from "@/lib/inputHistory";
@@ -76,6 +77,8 @@ interface HistoryDropdownProps {
   filter: string;
   items: string[];
   onPick: (v: string) => void;
+  /** 根元素 ref：供父组件判断 scroll 事件是否源自下拉内部（内部滚动不关闭）。 */
+  rootRef: RefObject<HTMLDivElement>;
 }
 
 /**
@@ -88,6 +91,7 @@ function HistoryDropdown({
   filter,
   items,
   onPick,
+  rootRef,
 }: HistoryDropdownProps) {
   const f = filter.trim().toLowerCase();
   const filtered = f
@@ -100,7 +104,7 @@ function HistoryDropdown({
     ? { left: anchorRect.left, bottom: window.innerHeight - anchorRect.top }
     : { left: anchorRect.left, top: anchorRect.bottom };
   return createPortal(
-    <div className="bg-history-dropdown" style={style}>
+    <div className="bg-history-dropdown" style={style} ref={rootRef}>
       {filtered.length === 0 ? (
         <div className="bg-history-empty">无匹配历史</div>
       ) : (
@@ -145,16 +149,24 @@ export function BatchInputsTable({
     col: number;
     rect: DOMRect;
   } | null>(null);
+  // 下拉根元素 ref：判断 scroll 是否源自下拉内部（内部滚动不关闭，仅外部滚动 / 缩放关闭）
+  const dropdownElRef = useRef<HTMLDivElement>(null);
 
-  // 历史下拉打开时，滚动 / 窗口尺寸变化即关闭（anchor 位置已失效）
+  // 历史下拉打开时，外部滚动 / 窗口尺寸变化即关闭（anchor 位置已失效）。
+  // 下拉列表自身的滚动不关闭（否则无法滚动查看长历史）。
   useEffect(() => {
     if (!dropdown) return;
-    const close = () => setDropdown(null);
+    const close = (e: Event) => {
+      const t = e.target as Node | null;
+      if (t && dropdownElRef.current && dropdownElRef.current.contains(t)) return;
+      setDropdown(null);
+    };
+    const closeResize = () => setDropdown(null);
     window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
+    window.addEventListener("resize", closeResize);
     return () => {
       window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
+      window.removeEventListener("resize", closeResize);
     };
   }, [dropdown]);
 
@@ -564,6 +576,7 @@ export function BatchInputsTable({
           filter={pad(rows[dropdown.row] ?? [])[dropdown.col] ?? ""}
           items={dropdownItems}
           onPick={pickHistory}
+          rootRef={dropdownElRef}
         />
       )}
     </div>

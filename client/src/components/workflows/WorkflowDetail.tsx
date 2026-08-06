@@ -6,9 +6,10 @@
  *   inputs 可增删改、每个环节点击下拉展开编辑属性（类型、路径、model 等）。
  *   环节的增删不在此支持（涉及脚本 / prompt 文件，交给外部编辑器）。
  *
- * 顶部操作区：「新建执行」「编辑」「在 Finder 显示」「在 VS Code 打开」。
+ * 顶部操作区：「新建执行」「编辑」「用 code 打开」（下拉可切 Finder）。
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useExecutions, useUpdateWorkflow, useWorkflow } from "@/api/hooks";
 import { api } from "@/api/client";
 import type {
@@ -172,22 +173,7 @@ export function WorkflowDetail({ wfId }: { wfId: string }) {
                 </div>
               </div>
               <div className="row" style={{ gap: 8, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="在 VS Code 中打开工作流目录"
-                  onClick={openVSCode}
-                >
-                  {"</>"}
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="在 Finder 中显示工作流目录"
-                  onClick={openFinder}
-                >
-                  {"\u{1F4C2}"}
-                </button>
+                <OpenWithButton onVSCode={openVSCode} onFinder={openFinder} />
                 {editing ? (
                   <>
                     <button
@@ -246,18 +232,109 @@ export function WorkflowDetail({ wfId }: { wfId: string }) {
   );
 }
 
+/**
+ * 「用 code 打开」拆分按钮：主体点击用 VS Code 打开，右侧 caret 下拉可选用
+ * Finder 打开。下拉用 Portal 渲染到 body（避免被父容器裁剪），右对齐到按钮组。
+ */
+function OpenWithButton({
+  onVSCode,
+  onFinder,
+}: {
+  onVSCode: () => void;
+  onFinder: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  // 菜单用 Portal 渲染到 body（不在 wrapRef 内），需单独记录以便外部点击判断
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      // 点击落在按钮组或菜单内都不关闭（菜单项 onClick 自行处理）
+      if (wrapRef.current?.contains(t) || menuRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    const close = () => setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const toggle = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const el = wrapRef.current;
+    if (el) setRect(el.getBoundingClientRect());
+    setOpen(true);
+  };
+
+  // 菜单右对齐到按钮组右侧
+  const menuStyle = rect
+    ? { right: window.innerWidth - rect.right, top: rect.bottom }
+    : null;
+
+  return (
+    <div className="split-btn" ref={wrapRef}>
+      <button
+        type="button"
+        className="btn sm secondary"
+        title="用 VS Code 打开工作流目录"
+        onClick={() => {
+          setOpen(false);
+          onVSCode();
+        }}
+      >
+        用 code 打开
+      </button>
+      <button
+        type="button"
+        className={`btn sm secondary split-btn-caret${open ? " open" : ""}`}
+        title="更多打开方式"
+        onClick={toggle}
+      >
+        {"\u25BE"}
+      </button>
+      {open && menuStyle &&
+        createPortal(
+          <div className="split-btn-menu" style={menuStyle} role="menu" ref={menuRef}>
+            <button
+              type="button"
+              className="split-btn-item"
+              onClick={() => {
+                setOpen(false);
+                onFinder();
+              }}
+            >
+              用 Finder 打开
+            </button>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 /** 查看模式：description 卡片 + 环节列表。 */
 function WorkflowReadonlyView({ wf }: { wf: WorkflowDetail }) {
   return (
     <>
       <div className="card mb16">
         <div className="card-desc">{wf.description || ""}</div>
-        {wf.execution_title && (
-          <div className="mt8" style={{ fontSize: 12 }}>
-            <span className="muted">执行显示名模板：</span>
-            <span className="mono">{wf.execution_title}</span>
-          </div>
-        )}
         {wf.inputs.length > 0 && (
           <div className="mt8" style={{ fontSize: 13 }}>
             <span className="muted">默认输入：</span>
@@ -320,14 +397,7 @@ function WorkflowExecutions({ wfId }: { wfId: string }) {
 
   return (
     <>
-      <div className="row between" style={{ alignItems: "baseline", marginBottom: 12 }}>
-        <h2 style={{ margin: 0 }}>执行记录</h2>
-        {executions.length > 0 && (
-          <button type="button" className="btn sm secondary" onClick={goToList}>
-            查看全部
-          </button>
-        )}
-      </div>
+      <h2 style={{ marginBottom: 12 }}>执行记录</h2>
       <QueryState
         isLoading={isLoading}
         error={error}

@@ -47,16 +47,22 @@ export function WorkflowSelect({ workflows, value, onChange, disabled }: Props) 
       if (!inTrigger && !inDropdown) setOpen(false);
     };
     const close = () => setOpen(false);
+    const onScroll = (e: Event) => {
+      // 下拉列表自身滚动不关闭（否则无法滚动查看长列表），仅外部滚动关闭
+      const t = e.target as Node | null;
+      if (t && dropdownRef.current && dropdownRef.current.contains(t)) return;
+      setOpen(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
     window.addEventListener("mousedown", onDown, true);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", close);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("mousedown", onDown, true);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", close);
       window.removeEventListener("keydown", onKey);
     };
