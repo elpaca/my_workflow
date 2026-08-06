@@ -69,8 +69,6 @@ export function BiliHome() {
       {/* 第 1 行：cookie 状态 */}
       <CookieBar
         hasCookie={statusQ.data?.hasCookie ?? false}
-        source={statusQ.data?.source ?? "none"}
-        sessdataPreview={statusQ.data?.sessdataPreview ?? ""}
         dedeuserid={statusQ.data?.dedeuserid ?? ""}
         importing={importMut.isPending}
         onImportChrome={onImportChrome}
@@ -170,8 +168,6 @@ export function BiliHome() {
 /** cookie 状态条。 */
 function CookieBar(props: {
   hasCookie: boolean;
-  source: string;
-  sessdataPreview: string;
   dedeuserid: string;
   importing: boolean;
   showManual: boolean;
@@ -196,28 +192,30 @@ function CookieBar(props: {
           >
             {props.hasCookie ? "● 已登录" : "○ 未登录"}
           </span>
-          {props.hasCookie && (
+          {props.hasCookie && props.dedeuserid && (
             <span className="muted mono" style={{ fontSize: 12 }}>
-              {props.source === "chrome" ? "Chrome 导入" : "手动"}
-              {props.dedeuserid && ` · UID ${props.dedeuserid}`}
-              {` · SESSDATA ${props.sessdataPreview}`}
+              UID {props.dedeuserid}
             </span>
           )}
         </div>
         <div className="row" style={{ gap: 8 }}>
-          <button
-            className="btn sm"
-            onClick={props.onImportChrome}
-            disabled={props.importing}
-          >
-            {props.importing ? "导入中…" : "从 Chrome 获取"}
-          </button>
-          <button
-            className="btn secondary sm"
-            onClick={props.onShowManual}
-          >
-            {props.showManual ? "收起手动填写" : "手动填 Cookie"}
-          </button>
+          {!props.hasCookie && (
+            <button
+              className="btn sm"
+              onClick={props.onImportChrome}
+              disabled={props.importing}
+            >
+              {props.importing ? "导入中…" : "从 Chrome 获取"}
+            </button>
+          )}
+          {!props.hasCookie && (
+            <button
+              className="btn secondary sm"
+              onClick={props.onShowManual}
+            >
+              {props.showManual ? "收起手动填写" : "手动填 Cookie"}
+            </button>
+          )}
           {props.hasCookie && (
             <button className="btn secondary sm" onClick={props.onClear}>
               清除

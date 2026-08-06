@@ -15,15 +15,16 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { ApiError, api } from "./client";
-import type {
-  CreateExecutionBody,
-  ExecutionLogs,
-  ExecutionState,
-  FileContentResponse,
-  FilesListResponse,
-  LogsResponse,
-  WorkflowDetail,
-  WorkflowSummary,
+import {
+  isActive,
+  type CreateExecutionBody,
+  type ExecutionLogs,
+  type ExecutionState,
+  type FileContentResponse,
+  type FilesListResponse,
+  type LogsResponse,
+  type WorkflowDetail,
+  type WorkflowSummary,
 } from "./types";
 
 // ---- query key 工厂：集中管理，避免散落字符串 ----
@@ -68,14 +69,29 @@ export function useWorkflow(id: string | null) {
 
 // ---- executions ----
 
-export function useExecutions(params?: {
-  workflow_id?: string;
-  status?: string;
-}) {
+export function useExecutions(
+  params?: {
+    workflow_id?: string;
+    status?: string;
+  },
+  opts?: {
+    /** 有 active（running/pending）执行时的轮询间隔（ms）；无 active 则停止轮询。 */
+    pollWhenActive?: number;
+  },
+) {
+  const interval = opts?.pollWhenActive;
   return useQuery<{ executions: ExecutionState[] }>({
     queryKey: qk.executions(params),
     queryFn: () => api.listExecutions(params),
     staleTime: 5_000,
+    refetchInterval: interval
+      ? (query) => {
+          const data = query.state.data;
+          return data?.executions.some((e) => isActive(e.status))
+            ? interval
+            : false;
+        }
+      : false,
     retry: retryFn,
   });
 }

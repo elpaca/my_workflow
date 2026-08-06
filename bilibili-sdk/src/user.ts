@@ -18,6 +18,23 @@ import type {
   UserSearchOrder,
 } from "./types";
 
+/**
+ * 规范化 bilibili 资源 URL：
+ * - `//host/path`（协议相对）-> `https://host/path`
+ * - `http://...` -> `https://...`（统一升 https，避免 mixed-content / CSP http 源）
+ * - 其它（已带 https: 或空串）原样返回。
+ *
+ * bilibili 各接口对图片字段的协议返回不一致：搜索 `upic` 常为 `//i0.hdslb.com/...`，
+ * `acc/info` 的 `face` 为 `http://...`，`arc/search` 的 `pic` 一般为 `http://...`。
+ * 在 Electron `file://` 上下文下，`//` 开头会被解析为 `file://host`，导致图片加载失败。
+ */
+function normalizeBiliUrl(url: string): string {
+  if (!url) return url;
+  if (url.startsWith("//")) return "https:" + url;
+  if (url.startsWith("http://")) return "https://" + url.slice(7);
+  return url;
+}
+
 /** 用户搜索结果。 */
 export interface SearchUsersResult {
   users: SearchedUser[];
@@ -83,7 +100,10 @@ export class User {
       wbi: true,
     })) as { result?: SearchedUser[]; page?: { num?: number } };
 
-    const users = data.result ?? [];
+    const users = (data.result ?? []).map((u) => ({
+      ...u,
+      upic: normalizeBiliUrl(u.upic),
+    }));
     return {
       users,
       page,
@@ -95,13 +115,18 @@ export class User {
   /** 获取用户信息（UID -> 昵称/头像/签名等）。 */
   async getInfo(): Promise<UserInfo> {
     const params: Record<string, unknown> = { mid: this.uid };
-    return (await this.client.request({
+    const info = (await this.client.request({
       url: "https://api.bilibili.com/x/space/wbi/acc/info",
       method: "GET",
       params,
       wbi: true,
       dm: true,
     })) as UserInfo;
+    return {
+      ...info,
+      face: normalizeBiliUrl(info.face),
+      top_photo: normalizeBiliUrl(info.top_photo),
+    };
   }
 
   /**
@@ -144,7 +169,10 @@ export class User {
       page?: { count?: number; pn?: number; ps?: number };
     };
 
-    const videos = data.list?.vlist ?? [];
+    const videos = (data.list?.vlist ?? []).map((v) => ({
+      ...v,
+      pic: normalizeBiliUrl(v.pic),
+    }));
     const total = data.page?.count ?? 0;
     return {
       videos,

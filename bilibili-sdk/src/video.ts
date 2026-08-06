@@ -13,6 +13,17 @@ import { HttpClient } from "./http";
 import type { VideoInfo, SubtitleEntry, SubtitleContent } from "./types";
 import { isValidBvid, bvidToAid } from "./avbv";
 
+/**
+ * 规范化 bilibili 资源 URL（详见 user.ts 同名函数）。
+ * `//host/...` -> `https://host/...`；`http://...` -> `https://...`。
+ */
+function normalizeBiliUrl(url: string): string {
+  if (!url) return url;
+  if (url.startsWith("//")) return "https:" + url;
+  if (url.startsWith("http://")) return "https://" + url.slice(7);
+  return url;
+}
+
 /** 字幕列表查询结果。 */
 export interface SubtitleListResult {
   /** 视频首个分 P 的 cid（字幕列表基于此）。 */
@@ -44,8 +55,16 @@ export class Video {
       method: "GET",
       params: { bvid: this.bvid, aid: this.aid },
     })) as VideoInfo;
-    this.infoCache = data;
-    return data;
+    const normalized: VideoInfo = {
+      ...data,
+      pic: normalizeBiliUrl(data.pic),
+      owner: {
+        ...data.owner,
+        face: normalizeBiliUrl(data.owner?.face),
+      },
+    };
+    this.infoCache = normalized;
+    return normalized;
   }
 
   /** 获取首个分 P 的 cid（多数视频只有 1 P）。 */

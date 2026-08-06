@@ -37,7 +37,7 @@ export function ExecutionsList() {
   const execParams: { workflow_id?: string; status?: string } = {};
   if (filter.workflow_id) execParams.workflow_id = filter.workflow_id;
   if (filter.status) execParams.status = filter.status;
-  const execQ = useExecutions(execParams);
+  const execQ = useExecutions(execParams, { pollWhenActive: 3000 });
   const wfQ = useWorkflows();
   const deleteMut = useDeleteExecution();
 

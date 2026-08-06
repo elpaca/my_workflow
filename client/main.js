@@ -630,10 +630,17 @@ function sanitizeFn(s) {
   return (s || "").replace(BILI_FN_ILLEGAL, "_").trim().slice(0, 80) || "untitled";
 }
 
-/** 规范化 bilibili 图片 URL：补全 protocol-relative（//host）为 https:。 */
+/**
+ * 规范化 bilibili 图片 URL：
+ * - `//host/...`（协议相对）-> `https://host/...`
+ * - `http://...` -> `https://...`（统一升 https，避免 mixed-content / CSP http 源）
+ * 与 bilibili-sdk 的 normalizeBiliUrl 行为一致（SDK 层已做，此处为防御性兑底，
+ * 兼容历史收藏等存量脏数据）。
+ */
 function fixImgUrl(url) {
-  if (typeof url !== "string") return "";
+  if (typeof url !== "string" || !url) return "";
   if (url.startsWith("//")) return "https:" + url;
+  if (url.startsWith("http://")) return "https://" + url.slice(7);
   return url;
 }
 

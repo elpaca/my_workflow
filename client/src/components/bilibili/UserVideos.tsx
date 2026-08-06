@@ -49,23 +49,23 @@ export function UserVideos() {
   // 取用户名（从首个视频的 author 字段；列表为空时用 uid）
   const upName = videos[0]?.author ?? `UID ${uidNum}`;
 
-  // 已转换检测：查 subtitle_summary 工作流的执行，按标题匹配
-  // 标题格式：bilibili - {up_name} - {video_title}
+  // 已转换检测：查 subtitle_summary 工作流的执行，按标题匹配。
+  // 不传 title 时由 workflow 的 execution_title 模板渲染，格式为
+  // "{up_name} - {subtitle_path | stem}"，stem 即字幕文件名（去后缀），
+  // 等于 sanitizeFn(video.title)。故以 "upName - " 为前缀提取 stem，
+  // 再用 sanitizeFn(v.title) 匹配。
   const execsQ = useExecutions({ workflow_id: "subtitle_summary" });
   const convertedMap = useMemo(() => {
     const map = new Map<string, ExecutionState>();
     const execs = execsQ.data?.executions ?? [];
+    const prefix = `${upName} - `;
     for (const e of execs) {
-      // 从标题提取视频标题：格式 "bilibili - {up} - {title}"
-      if (!e.title || !e.title.startsWith("bilibili - ")) continue;
-      const parts = e.title.split(" - ");
-      // ["bilibili", upName, videoTitle...]
-      if (parts.length < 3) continue;
-      const videoTitle = parts.slice(2).join(" - ");
-      map.set(videoTitle, e);
+      if (!e.title || !e.title.startsWith(prefix)) continue;
+      const stem = e.title.slice(prefix.length);
+      map.set(stem, e);
     }
     return map;
-  }, [execsQ.data]);
+  }, [execsQ.data, upName]);
 
   const toggleSelect = (bvid: string) => {
     setSelected((prev) => {
@@ -116,7 +116,8 @@ export function UserVideos() {
               subtitle_path: r.subtitlePath!,
               up_name: upName,
             },
-            title: `bilibili - ${upName} - ${r.title}`,
+            // 不传 title：用 workflow 的 execution_title 模板渲染
+            //（"{up_name} - {subtitle_path | stem}"），执行列表以此作显示名。
           });
           created++;
         } catch (e) {
@@ -227,7 +228,7 @@ export function UserVideos() {
         {() => (
           <div className={view === "grid" ? "bili-video-grid" : "bili-video-list"}>
             {videos.map((v) => {
-              const converted = convertedMap.get(v.title);
+              const converted = convertedMap.get(sanitizeFn(v.title));
               const cardProps = {
                 key: v.bvid,
                 video: v,
@@ -316,6 +317,15 @@ function VideoCard(props: {
       </div>
     </div>
   );
+}
+
+/** 字幕文件名非法字符（与 main.js 的 sanitizeFn 保持一致）。 */
+const BILI_FN_ILLEGAL = /[\\/:*?"<>|\n\r\t]/g;
+/** 规范化视频标题为安全的文件名片段（与 main.js 的 sanitizeFn 行为一致）：
+ * 非法字符替换为 _，trim，截断 80 字符，空则 "untitled"。
+ * 用于与 execution_title 模板里的 `subtitle_path | stem` 对齐做已转换匹配。 */
+function sanitizeFn(s: string): string {
+  return (s || "").replace(BILI_FN_ILLEGAL, "_").trim().slice(0, 80) || "untitled";
 }
 
 function fmtNum(n: number): string {
