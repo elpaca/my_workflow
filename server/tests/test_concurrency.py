@@ -138,3 +138,36 @@ def test_layers_compose_tighter_stage_wins(tmp_path: Path) -> None:
     assert THROTTLED_MIN <= elapsed < THROTTLED_MAX, (
         f"layered caps (stage=2,type=4) should throttle to ~1.5s, took {elapsed:.2f}s"
     )
+
+
+def test_apply_type_concurrency_live_update(tmp_path: Path) -> None:
+    """apply_type_concurrency() recreates the semaphores without a restart.
+
+    Start unlimited (bash=None -> no semaphore), apply bash=2 live, and verify
+    5 sleeps now throttle to ~1.5s. Also checks the dict is fully replaced
+    (a type dropped to None removes its semaphore).
+    """
+    config = _make_config(tmp_path)
+    _make_sleeper_wf(config)
+    settings = UserSettings.load(config.settings_path)  # bash unlimited
+    em = ExecutionManager(config, WorkflowManager(config.workflows_dir), settings)
+    em.recover()
+    assert em._type_semaphore("bash") is None
+
+    # live-apply a bash=2 cap
+    em.apply_type_concurrency({"agent": 8, "script": None, "bash": 2})
+    assert "bash" in em._type_semaphores
+    assert em._type_semaphore("bash") is not None
+    # agent still capped, script still unlimited
+    assert "agent" in em._type_semaphores
+    assert "script" not in em._type_semaphores
+
+    elapsed = _run_five(em)
+    assert THROTTLED_MIN <= elapsed < THROTTLED_MAX, (
+        f"live-applied type cap bash=2 should throttle to ~1.5s, took {elapsed:.2f}s"
+    )
+
+    # live-remove the bash cap again -> back to parallel
+    em.apply_type_concurrency({"agent": 8, "script": None, "bash": None})
+    assert "bash" not in em._type_semaphores
+    assert em._type_semaphore("bash") is None

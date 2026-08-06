@@ -347,6 +347,7 @@ function buildMenu() {
           label: app.name,
           submenu: [
             { role: "about", label: `关于 ${app.name}` },
+            { label: "设置…", accelerator: "Cmd+,", click: () => openSettings() },
             { type: "separator" },
             { role: "services" },
             { type: "separator" },
@@ -416,6 +417,13 @@ function buildMenu() {
 /** 菜单栏状态项文案：🟢 已连接 / 🔴 未连接。 */
 function serverStatusLabel() {
   return serverRunning ? "🟢 服务器已连接" : "🔴 服务器未连接";
+}
+
+/** 菜单栏「设置…」(Cmd+,)：通知渲染层切到设置板块。 */
+function openSettings() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("menu:openSettings");
+  }
 }
 
 /**

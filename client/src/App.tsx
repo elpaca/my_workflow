@@ -17,6 +17,7 @@ import { BatchExecution } from "@/components/new-execution/BatchExecution";
 import { ExecutionDetail } from "@/components/execution-detail/ExecutionDetail";
 import { BiliHome } from "@/components/bilibili/BiliHome";
 import { UserVideos } from "@/components/bilibili/UserVideos";
+import { SettingsPage } from "@/components/settings/SettingsPage";
 
 function WorkflowDetailRoute() {
   const { id } = useParams();
@@ -54,6 +55,7 @@ export default function App() {
           <Route path="/execution/:id" element={<ExecutionDetailRoute />} />
           <Route path="/bili" element={<BiliHome />} />
           <Route path="/bili/user/:uid" element={<UserVideos />} />
+          <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/workflows" replace />} />
         </Routes>
       </main>

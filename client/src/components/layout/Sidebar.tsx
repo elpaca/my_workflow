@@ -4,6 +4,7 @@
  * 两个顶级板块（各一条独立路由历史链）：
  *   - 工作流（可展开二级：工作流列表 / 新建执行 / 执行记录）
  *   - Bilibili
+ * 另有底部「设置」入口（独立板块，不可展开）。
  *
  * 点击行为：
  *   - 一级菜单（板块名）= restore：切到该板块并回到其"记忆位置"（当前游标页）。
@@ -43,6 +44,7 @@ export function Sidebar() {
   const isNewExec = path.startsWith("/new-execution");
   const isExecutions = path.startsWith("/execution"); // /executions、/execution/:id
   const isBili = path.startsWith("/bili");
+  const isSettings = path.startsWith("/settings");
   // 一级「工作流」高亮：在工作流板块内且未命中任何二级入口（即 /workflow/:id 详情页）
   const isWorkflowsTop = inWorkflows && !isWfList && !isNewExec && !isExecutions;
 
@@ -131,6 +133,20 @@ export function Sidebar() {
           </a>
         </li>
       </ul>
+      <div className="nav-bottom">
+        <a
+          href="#/settings"
+          className={isSettings ? "active" : undefined}
+          aria-current={isSettings ? "page" : undefined}
+          title="设置"
+          onClick={(e) => {
+            e.preventDefault();
+            nav.restore("settings");
+          }}
+        >
+          ⚙ 设置
+        </a>
+      </div>
     </nav>
   );
 }

@@ -72,3 +72,34 @@ def test_save_roundtrip(tmp_path: Path) -> None:
     settings.save(path)
     reloaded = UserSettings.load(path)
     assert reloaded.concurrency.by_type == settings.concurrency.by_type
+
+
+def test_update_concurrency_applies_and_persists(tmp_path: Path, caplog) -> None:
+    """update_concurrency() mutates in place, persists, and returns resolved."""
+    path = tmp_path / "config.json"
+    settings = UserSettings.load(path)  # writes defaults
+    with caplog.at_level(logging.WARNING):
+        resolved = settings.update_concurrency(
+            {"agent": 3, "script": None, "bash": 5, "custom": 9, "script_bad": 0},
+            path,
+        )
+    # valid values applied; unknown 'custom' ignored; script_bad:0 invalid
+    # -> falls back to default (None) since update merges over DEFAULT_BY_TYPE
+    assert resolved == {"agent": 3, "script": None, "bash": 5}
+    assert settings.concurrency.by_type == {"agent": 3, "script": None, "bash": 5}
+    # persisted to disk and reloads to the same
+    on_disk = json.loads(path.read_text(encoding="utf-8"))
+    assert on_disk == {"concurrency": {"by_type": {"agent": 3, "script": None, "bash": 5}}}
+    reloaded = UserSettings.load(path)
+    assert reloaded.concurrency.by_type == {"agent": 3, "script": None, "bash": 5}
+    # bool rejected (True is not a valid cap)
+    settings.update_concurrency({"agent": True}, path)
+    assert settings.concurrency.by_type["agent"] == 8  # default
+
+
+def test_update_concurrency_omitted_types_keep_default(tmp_path: Path) -> None:
+    """A type omitted from the update map keeps its default (merged over defaults)."""
+    path = tmp_path / "config.json"
+    settings = UserSettings.load(path)
+    resolved = settings.update_concurrency({"agent": 2}, path)
+    assert resolved == {"agent": 2, "script": None, "bash": None}

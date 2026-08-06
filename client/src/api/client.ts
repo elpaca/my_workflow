@@ -84,6 +84,13 @@ export const api = {
   listWorkflows: () =>
     send<{ workflows: WorkflowSummary[] }>("GET", "/api/workflows"),
 
+  // ---- settings（用户可编辑的运行时设置：各类型并发上限）----
+  getSettings: () => send<import("./types").UserSettings>("GET", "/api/settings"),
+
+  /** 更新设置（写回 config.json 并即时重建并发信号量，无需重启）。 */
+  updateSettings: (body: import("./types").UserSettings) =>
+    send<import("./types").UserSettings>("PUT", "/api/settings", body),
+
   getWorkflow: (id: string) =>
     send<WorkflowDetail>("GET", `/api/workflows/${encodeURIComponent(id)}`),
 

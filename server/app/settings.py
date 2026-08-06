@@ -134,6 +134,44 @@ class UserSettings(BaseModel):
         tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, path)
 
+    def update_concurrency(
+        self, raw_by_type: dict, path: Path
+    ) -> dict[str, int | None]:
+        """Validate a new ``by_type`` map, apply it in place, and persist to ``path``.
+
+        Used by the ``PUT /api/settings`` route to live-update the per-type
+        concurrency caps. Validation mirrors :meth:`load`: unknown stage-type
+        keys and invalid values (non-int, <1, bool) are warned and ignored;
+        valid values replace the current setting. Returns the resolved
+        ``by_type`` (the caller feeds it to
+        :meth:`ExecutionManager.apply_type_concurrency` to recreate the
+        semaphores without a server restart).
+        """
+        merged = dict(DEFAULT_BY_TYPE)
+        for key, val in (raw_by_type or {}).items():
+            if key not in _VALID_TYPES:
+                logger.warning(
+                    "update_concurrency: unknown stage type %r; ignored "
+                    "(valid: %s)",
+                    key,
+                    sorted(_VALID_TYPES),
+                )
+                continue
+            if val is None or (
+                isinstance(val, int) and not isinstance(val, bool) and val >= 1
+            ):
+                merged[key] = val
+            else:
+                logger.warning(
+                    "update_concurrency: by_type[%r]=%r is invalid "
+                    "(must be int>=1 or null); ignored",
+                    key,
+                    val,
+                )
+        self.concurrency.by_type = merged
+        self.save(path)
+        return merged
+
     def type_limit(self, stage_type: str) -> int | None:
         """Effective concurrency cap for a stage type (None = unlimited)."""
         return self.concurrency.by_type.get(stage_type)

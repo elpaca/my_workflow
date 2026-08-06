@@ -10,6 +10,14 @@
 
 export type StageType = "script" | "bash" | "agent";
 
+/** 用户设置（~/.my_workflow/config.json）：各类型 stage 的全局并发上限。 */
+export interface UserSettings {
+  concurrency: {
+    /** key 为 StageType，value 为正整数上限或 null（不限）。 */
+    by_type: Record<string, number | null>;
+  };
+}
+
 /** workflow.yaml 中声明的默认输入键（仅供前端预填，不校验）。 */
 export interface WorkflowInput {
   key: string;

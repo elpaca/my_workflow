@@ -46,8 +46,38 @@ def register_routes(app: FastAPI) -> None:
     @app.get("/api/settings")
     async def get_settings(request: Request):
         """Return the effective user settings (concurrency caps by stage type,
-        etc.) loaded at startup. Read-only; edit config.json and restart."""
+        etc.) loaded at startup."""
         settings = request.app.state.settings
+        return settings.model_dump(mode="json")
+
+    @app.put("/api/settings")
+    async def update_settings(request: Request):
+        """Live-update the per-stage-type concurrency caps.
+
+        Body shape mirrors GET: ``{"concurrency": {"by_type": {<type>: int|null}}}}``.
+        Validates the map, persists it to config.json, and recreates the
+        per-type semaphores in place so the new caps take effect immediately
+        (no server restart). Unknown type keys / invalid values are ignored
+        with a warning (consistent with ``UserSettings.load``).
+        """
+        settings = request.app.state.settings
+        exec_mgr = request.app.state.execution_manager
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            raise ValidationError("request body must be a JSON object")
+        conc = body.get("concurrency")
+        if not isinstance(conc, dict):
+            raise ValidationError("field 'concurrency' must be an object")
+        by_type = conc.get("by_type")
+        if not isinstance(by_type, dict):
+            raise ValidationError("field 'concurrency.by_type' must be an object")
+        config = request.app.state.config
+        resolved = settings.update_concurrency(by_type, config.settings_path)
+        exec_mgr.apply_type_concurrency(resolved)
+        logger.info("Updated concurrency.by_type=%s", resolved)
         return settings.model_dump(mode="json")
 
     # ------------------------------------------------------------------

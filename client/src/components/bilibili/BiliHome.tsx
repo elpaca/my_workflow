@@ -1,18 +1,17 @@
 /**
  * BiliHome.tsx - Bilibili 主页。
  *
- * 三行布局：
- *   1. cookie 状态条（从 Chrome 导入 / 手动填 / 清除）
+ * 两行布局：
+ *   1. 未登录提示条（带「去设置」按钮，跳转设置页配置 cookie）
  *   2. 搜索框（用户名 / uid）
  *   3. 收藏 UP 主列表（头像 + 用户名，点击进投稿）
  *
+ * cookie 登录管理已迁至设置页面（BiliLoginSection）。未登录时本页提示去设置。
  * 搜索结果以浮层 / 内联列表展示，每项可收藏（星标）。
  */
 import { useState } from "react";
 import {
   useBiliStatus,
-  useClearBiliCookie,
-  useImportChromeCookie,
   useToggleFavorite,
 } from "@/api/hooks";
 import { api } from "@/api/client";
@@ -24,14 +23,12 @@ export function BiliHome() {
   const nav = useNav();
   const pushToast = useUiStore((s) => s.pushToast);
   const statusQ = useBiliStatus();
-  const importMut = useImportChromeCookie();
-  const clearMut = useClearBiliCookie();
 
   const [keyword, setKeyword] = useState("");
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<BiliSearchedUser[]>([]);
-  const [showManual, setShowManual] = useState(false);
 
+  const hasCookie = statusQ.data?.hasCookie ?? false;
   const favorites = statusQ.data?.favorites ?? [];
   const favMids = new Set(favorites.map((f) => f.mid));
 
@@ -51,49 +48,23 @@ export function BiliHome() {
     }
   };
 
-  const onImportChrome = async () => {
-    const res = await importMut.mutateAsync();
-    if (res.ok) pushToast("success", "已从 Chrome 导入 bilibili cookie");
-    else pushToast("error", res.error || "导入失败");
-  };
-
-  const onClear = async () => {
-    await clearMut.mutateAsync();
-    pushToast("info", "已清除 cookie");
-  };
-
   return (
     <>
       <h1>Bilibili</h1>
 
-      {/* 第 1 行：cookie 状态 */}
-      <CookieBar
-        hasCookie={statusQ.data?.hasCookie ?? false}
-        dedeuserid={statusQ.data?.dedeuserid ?? ""}
-        importing={importMut.isPending}
-        onImportChrome={onImportChrome}
-        onShowManual={() => setShowManual((v) => !v)}
-        onClear={onClear}
-        showManual={showManual}
-        onManualSet={async (cookieStr) => {
-          // 解析整段 cookie 字符串 -> 对象
-          const obj: Record<string, string> = {};
-          for (const part of cookieStr.split(/[;,]/)) {
-            const idx = part.indexOf("=");
-            if (idx < 0) continue;
-            const k = part.slice(0, idx).trim();
-            const v = part.slice(idx + 1).trim();
-            if (k && v) obj[k] = v;
-          }
-          const res = await api.bili.setCookie(obj);
-          if (res.ok) {
-            pushToast("success", "cookie 已保存");
-            setShowManual(false);
-          } else pushToast("error", res.error || "保存失败");
-        }}
-      />
+      {/* 未登录提示：跳转设置页配置 cookie */}
+      {!hasCookie && (
+        <div className="card bili-login-prompt" style={{ marginBottom: 16 }}>
+          <div className="row between" style={{ alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span>未登录 bilibili，请先在设置中配置登录凭据后再搜索 / 下载字幕。</span>
+            <button className="btn sm" onClick={() => nav.push("/settings")}>
+              去设置
+            </button>
+          </div>
+        </div>
+      )}
 
-      {/* 第 2 行：搜索框 */}
+      {/* 搜索框 */}
       <div className="form-group">
         <label>搜索 UP 主（用户名或 UID）</label>
         <div className="row" style={{ gap: 8 }}>
@@ -144,7 +115,7 @@ export function BiliHome() {
         </div>
       )}
 
-      {/* 第 3 行：收藏列表 */}
+      {/* 收藏列表 */}
       <div className="form-group">
         <label>收藏的 UP 主</label>
         {favorites.length === 0 ? (
@@ -162,90 +133,6 @@ export function BiliHome() {
         )}
       </div>
     </>
-  );
-}
-
-/** cookie 状态条。 */
-function CookieBar(props: {
-  hasCookie: boolean;
-  dedeuserid: string;
-  importing: boolean;
-  showManual: boolean;
-  onImportChrome: () => void;
-  onShowManual: () => void;
-  onClear: () => void;
-  onManualSet: (cookieStr: string) => void;
-}) {
-  const [manualText, setManualText] = useState("");
-  return (
-    <div className="card bili-cookie-bar">
-      <div className="row between" style={{ flexWrap: "wrap", gap: 8 }}>
-        <div className="row" style={{ gap: 8, alignItems: "center" }}>
-          <span
-            className="badge"
-            style={{
-              background: props.hasCookie
-                ? "var(--green)"
-                : "var(--bg-elev2)",
-              color: props.hasCookie ? "#fff" : "var(--fg-dim)",
-            }}
-          >
-            {props.hasCookie ? "● 已登录" : "○ 未登录"}
-          </span>
-          {props.hasCookie && props.dedeuserid && (
-            <span className="muted mono" style={{ fontSize: 12 }}>
-              UID {props.dedeuserid}
-            </span>
-          )}
-        </div>
-        <div className="row" style={{ gap: 8 }}>
-          {!props.hasCookie && (
-            <button
-              className="btn sm"
-              onClick={props.onImportChrome}
-              disabled={props.importing}
-            >
-              {props.importing ? "导入中…" : "从 Chrome 获取"}
-            </button>
-          )}
-          {!props.hasCookie && (
-            <button
-              className="btn secondary sm"
-              onClick={props.onShowManual}
-            >
-              {props.showManual ? "收起手动填写" : "手动填 Cookie"}
-            </button>
-          )}
-          {props.hasCookie && (
-            <button className="btn secondary sm" onClick={props.onClear}>
-              清除
-            </button>
-          )}
-        </div>
-      </div>
-      {props.showManual && (
-        <div style={{ marginTop: 10 }}>
-          <textarea
-            className="bili-cookie-textarea"
-            placeholder="粘贴浏览器 cookie 字符串（含 SESSDATA=...; bili_jct=...; DedeUserID=... 等）"
-            value={manualText}
-            onChange={(e) => setManualText(e.target.value)}
-            rows={3}
-          />
-          <button
-            className="btn sm"
-            style={{ marginTop: 6 }}
-            onClick={() => {
-              props.onManualSet(manualText);
-              setManualText("");
-            }}
-            disabled={!manualText.trim()}
-          >
-            保存
-          </button>
-        </div>
-      )}
-    </div>
   );
 }
 

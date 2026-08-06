@@ -71,6 +71,7 @@ export function useCanBack(): boolean {
 export function NavSync() {
   const location = useLocation();
   const reconcile = useNavStore((s) => s.reconcile);
+  const nav = useNav();
   useEffect(() => {
     if (pendingInternal) {
       pendingInternal = false;
@@ -78,5 +79,12 @@ export function NavSync() {
     }
     reconcile(location.pathname);
   }, [location.pathname, reconcile]);
+
+  // macOS 菜单栏「设置…」(Cmd+,)：切到设置板块（等同点击侧栏设置项）。
+  useEffect(() => {
+    return window.api.on("menu:openSettings", () => {
+      nav.restore("settings");
+    });
+  }, [nav]);
   return null;
 }

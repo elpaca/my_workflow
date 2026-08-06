@@ -45,6 +45,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.state.execution_manager = exec_manager
     app.state.log_streamer = log_streamer
     app.state.settings = settings
+    app.state.config = config
 
     # register routes + error handlers
     from .api.routes import register_routes

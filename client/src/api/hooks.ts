@@ -47,6 +47,28 @@ const retryFn = (failureCount: number, err: unknown) => {
   return failureCount < 2;
 };
 
+// ---- settings ----
+
+/** 用户设置（各类型 stage 全局并发上限）。 */
+export function useSettings() {
+  return useQuery<import("./types").UserSettings>({
+    queryKey: ["settings"],
+    queryFn: () => api.getSettings(),
+    staleTime: 10_000,
+    retry: retryFn,
+  });
+}
+
+/** 更新设置：写回 config.json 并即时重建并发信号量。成功后刷新缓存。 */
+export function useUpdateSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: import("./types").UserSettings) => api.updateSettings(body),
+    onSuccess: (data) => {
+      qc.setQueryData(["settings"], data);
+    },
+  });
+}
 // ---- workflows ----
 
 export function useWorkflows() {

@@ -70,8 +70,9 @@ class ExecutionManager:
         # (config.json): at most N stages of a given type may run at once, the
         # outer guard protecting shared downstream resources (e.g. agent LLM
         # endpoints) regardless of which workflow produced the request. Types
-        # with no cap (None) get no semaphore. Capacity is fixed at startup;
-        # editing config.json takes effect after a server restart.
+        # with no cap (None) get no semaphore. The whole dict is recreated
+        # live by :meth:`apply_type_concurrency` when the user edits the caps
+        # via PUT /api/settings (no server restart needed).
         self._type_semaphores: dict[str, asyncio.Semaphore] = {}
         for type_, limit in settings.concurrency.by_type.items():
             if isinstance(limit, int) and limit >= 1:
@@ -752,10 +753,35 @@ class ExecutionManager:
         batch runs. Returns ``None`` when the type has no cap (unlimited).
 
         Created eagerly at startup from the loaded user settings
-        (``~/.my_workflow/config.json``). The capacity is fixed at creation;
-        editing the config takes effect after a server restart.
+        (``~/.my_workflow/config.json``). The whole dict is recreated live by
+        :meth:`apply_type_concurrency` when the user edits the caps via
+        ``PUT /api/settings`` (no server restart needed); the transition
+        caveat is documented there.
         """
         return self._type_semaphores.get(stage_type)
+
+    def apply_type_concurrency(self, by_type: dict[str, int | None]) -> None:
+        """Recreate the per-type semaphores from a new ``by_type`` map.
+
+        Replaces ``_type_semaphores`` wholesale. Called from the
+        ``PUT /api/settings`` route after persisting the new settings, so cap
+        edits take effect immediately without a disruptive server restart
+        (which would kill running executions).
+
+        Transition semantics: a stage resolves its semaphore object once
+        (synchronously, before any ``await``) and then acquires / releases
+        *that* object. Stages that resolved before this swap keep using the
+        old semaphore (and release it on finish); stages starting after use
+        the new one. During the brief transition the concurrent count for a
+        type may transiently exceed either cap by the number of stages
+        in-flight at swap time, then converges. Acceptable for a local
+        single-user tool; the alternative (restart) is worse.
+        """
+        new_sems: dict[str, asyncio.Semaphore] = {}
+        for type_, limit in by_type.items():
+            if isinstance(limit, int) and not isinstance(limit, bool) and limit >= 1:
+                new_sems[type_] = asyncio.Semaphore(limit)
+        self._type_semaphores = new_sems
 
     @staticmethod
     def _find_stage(state: ExecutionState, stage_id: str) -> StageState | None:

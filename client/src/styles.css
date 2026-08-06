@@ -147,6 +147,25 @@ html, #root { height: 100vh; background: transparent; }
   border-left-color: var(--accent);
   color: var(--accent);
 }
+/* 侧栏底部区域（设置入口）*/
+.nav-bottom {
+  border-top: 1px solid var(--border);
+  padding: 8px 0 4px;
+}
+.nav-bottom a {
+  display: block;
+  padding: 10px 20px;
+  color: var(--fg);
+  text-decoration: none;
+  border-left: 3px solid transparent;
+  transition: background 0.15s;
+}
+.nav-bottom a:hover { background: var(--bg-elev2); }
+.nav-bottom a.active {
+  background: var(--bg-elev2);
+  border-left-color: var(--accent);
+  color: var(--accent);
+}
 /* 工作流详情页内的执行记录简表 */
 .wf-exec-list {
   list-style: none;
@@ -1075,6 +1094,8 @@ pre {
 /* --------------------------------------------------------------------------- */
 
 .bili-cookie-bar { padding: 12px 16px; }
+
+.concurrency-input { width: 80px; }
 
 .bili-cookie-textarea {
   width: 100%;

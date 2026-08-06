@@ -1,7 +1,7 @@
 /**
  * nav.ts - 路由历史链（nav chain）状态。
  *
- * 语义：侧栏每个顶级板块 = 一条独立的路由历史链（stack + cursor）。两个板块两条链，
+ * 语义：侧栏每个顶级板块 = 一条独立的路由历史链（stack + cursor）。三个板块三条链，
  * 互不影响。
  *   - 板块内跳转（卡片、"+" 等）= push：当前链截断前向历史并追加。
  *   - 跨板块跳转（如 bili 里点开某个执行）= push 到目标板块链：**保留**目标链已有历史
@@ -14,18 +14,20 @@
  * 浏览器只有单一 history 栈，没有"多链"概念；故此处自维护每条链的簿记，实际跳转仍走
  * react-router 的 useNavigate（lib/nav.ts）。
  *
- * section 划分（按路径首段）--只有两条独立链：
+ * section 划分（按路径首段）--只有三条独立链：
  *   - workflows  /workflows / /workflow/:id / /new-execution(/:id) / /executions / /execution/:id
  *   - bili       /bili / /bili/user/:uid
+ *   - settings   /settings
  */
 import { create } from "zustand";
 
-export type Section = "workflows" | "bili";
+export type Section = "workflows" | "bili" | "settings";
 
 /** 各 section 的根路径（= 侧栏一级菜单首次进入时的落点）。 */
 export const SECTION_ROOT: Record<Section, string> = {
   workflows: "/workflows",
   bili: "/bili",
+  settings: "/settings",
 };
 
 /** 由路径推断所属 section。未知首段归 workflows（兜底）。 */
@@ -40,6 +42,8 @@ export function sectionOf(path: string): Section {
       return "workflows";
     case "bili":
       return "bili";
+    case "settings":
+      return "settings";
     default:
       return "workflows";
   }
