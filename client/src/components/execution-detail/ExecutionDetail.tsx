@@ -140,6 +140,7 @@ export function ExecutionDetail({ execId }: { execId: string }) {
                 <div style={{ minWidth: 0 }}>
                   {/* 显示名优先 title，无则回退 id；有 title 时另起一行小字显示 id 供定位。 */}
                   <h1
+                    className="selectable"
                     style={{
                       fontSize: 16,
                       margin: 0,

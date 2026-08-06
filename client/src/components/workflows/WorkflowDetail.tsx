@@ -166,7 +166,7 @@ export function WorkflowDetail({ wfId }: { wfId: string }) {
               <div className="row" style={{ gap: 10, minWidth: 0 }}>
                 <BackButton />
                 <div style={{ minWidth: 0 }}>
-                  <h1 style={{ margin: 0 }}>{wfDisplayName(wf.name, wf.id)}</h1>
+                  <h1 className="selectable" style={{ margin: 0 }}>{wfDisplayName(wf.name, wf.id)}</h1>
                   <div className="muted mono" style={{ fontSize: 12, marginTop: 2 }}>
                     {wf.id}
                   </div>

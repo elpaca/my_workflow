@@ -30,7 +30,7 @@ export function WorkflowsList() {
               >
                 <div className="row between">
                   <div>
-                    <div className="card-title">{wfDisplayName(w.name, w.id)}</div>
+                    <div className="card-title selectable">{wfDisplayName(w.name, w.id)}</div>
                     <div className="muted mono" style={{ fontSize: 12 }}>
                       {w.id}
                     </div>

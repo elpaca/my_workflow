@@ -57,8 +57,24 @@ body {
   line-height: 1.5;
   overflow: hidden;
   height: 100vh;
+  /* 整个客户端默认不可选中：UI 标签 / 标题 / 导航 / 按钮等均为装饰性文字。
+     下方选择器对真正需要复制的内容区（日志 / 代码 / 输入框）恢复可选。 */
+  user-select: none;
 }
 html, #root { height: 100vh; background: transparent; }
+
+/* 内容区 / 显示名 / id 允许选中复制（覆盖 body 的 user-select: none） */
+input, textarea, select, [contenteditable],
+pre, code, .context-pre, .file-code-text,
+.mono, .card-desc,
+.stage-name, .stage-id, .sc-name, .tl-name,
+.wf-exec-title, .bili-user-name, .bili-video-title,
+.wf-select-value, .wf-select-item-name {
+  user-select: text;
+}
+
+/* 显式标记可复制的显示名（用于 h1 / card-title 等同时承担静态标题的元素） */
+.selectable { user-select: text; }
 
 .app-shell { display: flex; height: 100vh; }
 

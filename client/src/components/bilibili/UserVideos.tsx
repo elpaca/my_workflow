@@ -153,7 +153,7 @@ export function UserVideos() {
     <>
       <div className="row mb16" style={{ gap: 10, alignItems: "center" }}>
         <BackButton />
-        <h1 style={{ margin: 0 }}>{upName} 的投稿</h1>
+        <h1 className="selectable" style={{ margin: 0 }}>{upName} 的投稿</h1>
       </div>
 
       {/* 工具栏：排序 + 视图 + 全选 */}
