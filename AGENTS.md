@@ -73,7 +73,7 @@ scripts/install.sh --launch     # 同上 + 安装 launchd 开机自启
 
 1. **asyncio 单事件循环, 单线程无锁**。每个执行一个 `asyncio.Task`; 同步代码段 (无 `await`) 天然原子, `_executions` 读写无需加锁。禁止在循环中长阻塞——SSE 用 async generator + `asyncio.sleep` 轮询日志文件。
 2. **子进程异步流式**: `create_subprocess_exec`, `start_new_session=True` (自身进程组); 取消用 `os.killpg` 杀进程组 (否则 bash/pi 派生子进程成孤儿, 取消不生效)。成败以**返回码**为准。
-3. **两层并发信号量** (叠加, 都在标记 running 前 acquire): Layer 1 per-type 全局 (配置在 `config.json`, 启动时预创建); Layer 2 per-stage (配置在 `workflow.yaml` 的 `concurrency`, 按需缓存)。改配置需**重启服务端**。
+3. **两层并发信号量** (叠加, 都在标记 running 前 acquire): Layer 1 per-type 全局 (配置在 `config.json`, 启动时预创建); Layer 2 per-stage (配置在 `workflow.yaml` 的 `concurrency`, 按需缓存)。
 4. **状态权威在内存** (`ExecutionManager._executions`), 每次变更原子写 `state.json` (临时文件 + `os.replace`)。`context.json` 同样原子写。服务端重启时扫描 executions, 把 running/pending 标记为 failed。
 5. **路径一律 `pathlib.Path`**, 禁止字符串拼接。文件读取 API 须校验 path 不越界 `executions/{id}/` (防 `..`)。
 6. **客户端不直接发 HTTP**: 经 `preload.js` 主进程代理 (规避 CORS/mixed-content)。服务端状态走 TanStack Query, UI 状态走 Zustand, 路由 hash 模式且自维护双板块历史链 (`store/nav.ts`)。
