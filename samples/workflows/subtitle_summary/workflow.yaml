@@ -1,7 +1,7 @@
 name: 字幕摘要
 description: |
   B站长视频字幕摘要示例工作流。
-  输入：subtitle_path（json/ass 字幕文件路径）。
+  输入：subtitle_path（json/ass 字幕文件路径）、up_name、publish_date（投稿时间，写入产物元信息供参考新旧）。
   产物写入 ~/video_summaries/{raw,summary,abstract}/<up>/<title>.md。
 version: "1.0"
 # 执行显示名模板：UP主 + 字幕文件名（去后缀），用作执行列表中的可辨识名称。
@@ -14,6 +14,9 @@ inputs:
   - key: up_name
     value: 未知UP主
     description: UP主名称（用于产物路径归类；字幕路径里推导不出来，需显式传入）
+  - key: publish_date
+    value: 未知
+    description: 投稿时间（写入产物 md 元信息，供参考视频新旧；留空则记"未知"）
 stages:
   - id: extract_text
     name: 提取纯文本

@@ -39,8 +39,9 @@ def main() -> int:
     extracted_path.write_text("\n".join(text_lines) + "\n", encoding="utf-8")
     print(f"提取纯文本 {len(text_lines)} 行 -> {extracted_path}")
 
-    # 2. up_name 取输入参数（空则兜底"未知UP主"）；title 从字幕/文件名推导
+    # 2. up_name / publish_date 取输入参数（空则兜底）；title 从字幕/文件名推导
     up_name = _resolve_up_name(ctx)
+    publish_date = _resolve_publish_date(ctx)
     title = _derive_title(sub_file)
 
     # 3. 计算产物路径
@@ -55,10 +56,11 @@ def main() -> int:
 
     # 4. 更新 context.json（原子写）
     ctx["up_name"] = up_name
+    ctx["publish_date"] = publish_date
     ctx["title"] = title
     ctx["paths"] = paths
     _write_context(ctx)
-    print(f"up_name={up_name!r} title={title!r}")
+    print(f"up_name={up_name!r} publish_date={publish_date!r} title={title!r}")
     print(f"paths={json.dumps(paths, ensure_ascii=False)}")
     return 0
 
@@ -75,7 +77,11 @@ def _parse_subtitle(sub_file: Path) -> list[str]:
         return _parse_ass(sub_file)
     # 兜底：按行读
     print(f"WARNING: 未知字幕格式 {ext}，按纯文本读取", file=sys.stderr)
-    return [ln.strip() for ln in sub_file.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    return [
+        ln.strip()
+        for ln in sub_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        if ln.strip()
+    ]
 
 
 def _parse_json(sub_file: Path) -> list[str]:
@@ -83,7 +89,7 @@ def _parse_json(sub_file: Path) -> list[str]:
     # B站字幕：顶层 body 数组，每项 {from, to, content}
     body = data.get("body") if isinstance(data, dict) else data
     if not isinstance(body, list):
-        print(f"WARNING: json 字幕结构异常，尝试从顶层解析", file=sys.stderr)
+        print("WARNING: json 字幕结构异常，尝试从顶层解析", file=sys.stderr)
         return []
     lines: list[str] = []
     for item in body:
@@ -146,6 +152,18 @@ def _resolve_up_name(ctx: dict[str, object]) -> str:
     if isinstance(raw, str) and raw.strip():
         return raw.strip()
     return "未知UP主"
+
+
+def _resolve_publish_date(ctx: dict[str, object]) -> str:
+    """publish_date 取输入参数；为空则兜底"未知"。
+
+    投稿时间无法从字幕文件推导，需显式传入；用于写入产物 md 元信息，
+    供用户参考视频新旧。
+    """
+    raw = ctx.get("publish_date")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return "未知"
 
 
 def _derive_title(sub_file: Path) -> str:
