@@ -1,26 +1,19 @@
 /**
  * BackButton.tsx - 左上角返回按钮（macOS 原生 chevron-left）。
  *
- * 仅在存在浏览历史（上一页）时显示；直接打开 / 刷新本页时历史栈起点
- * idx 为 0，没有上一页可回，此时隐藏按钮。详情/表单页统一用它，
- * 保持与执行详情页一致的视觉。
+ * 显隐只取决于当前路由历史链是否还有上级（useCanBack = 当前链游标 > 0）；
+ * 点击 = useNav().back()（链上游标回退一格）。不再 hack window.history.state.idx。
  */
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCanBack, useNav } from "@/lib/nav";
 
 export function BackButton({ label = "返回" }: { label?: string }) {
-  const navigate = useNavigate();
-  // 组件挂载时判断一次：React Router v6 在 window.history.state 存
-  // { usr, key, idx }；idx 为 0 表示本页是历史栈起点，没有上一页可回。
-  const [hasHistory] = useState(() => {
-    const state = window.history.state as { idx?: number } | null;
-    return !!state && typeof state.idx === "number" && state.idx > 0;
-  });
-  if (!hasHistory) return null;
+  const nav = useNav();
+  const canBack = useCanBack();
+  if (!canBack) return null;
   return (
     <button
       className="icon-btn"
-      onClick={() => navigate(-1)}
+      onClick={() => nav.back()}
       title={label}
       aria-label={label}
     >

@@ -9,7 +9,6 @@
  * 搜索结果以浮层 / 内联列表展示，每项可收藏（星标）。
  */
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   useBiliStatus,
   useClearBiliCookie,
@@ -17,11 +16,12 @@ import {
   useToggleFavorite,
 } from "@/api/hooks";
 import { api } from "@/api/client";
+import { useNav } from "@/lib/nav";
 import { useUiStore } from "@/store/ui";
 import type { BiliFavoriteUser, BiliSearchedUser } from "@/api/types";
 
 export function BiliHome() {
-  const navigate = useNavigate();
+  const nav = useNav();
   const pushToast = useUiStore((s) => s.pushToast);
   const statusQ = useBiliStatus();
   const importMut = useImportChromeCookie();
@@ -137,7 +137,7 @@ export function BiliHome() {
                 key={u.mid}
                 user={u}
                 favorited={favMids.has(u.mid)}
-                onOpen={() => navigate(`/bili/user/${u.mid}`)}
+                onOpen={() => nav.push(`/bili/user/${u.mid}`)}
               />
             ))}
           </div>
@@ -155,7 +155,7 @@ export function BiliHome() {
               <FavUserCard
                 key={u.mid}
                 user={u}
-                onOpen={() => navigate(`/bili/user/${u.mid}`)}
+                onOpen={() => nav.push(`/bili/user/${u.mid}`)}
               />
             ))}
           </div>

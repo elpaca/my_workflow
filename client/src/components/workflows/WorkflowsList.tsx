@@ -1,14 +1,14 @@
 /**
  * WorkflowsList.tsx - 工作流列表（卡片）。
  */
-import { useNavigate } from "react-router-dom";
 import { useWorkflows } from "@/api/hooks";
 import { QueryState } from "@/components/common/QueryState";
+import { useNav } from "@/lib/nav";
 import { wfDisplayName } from "@/lib/labels";
 
 export function WorkflowsList() {
   const { data, isLoading, error } = useWorkflows();
-  const navigate = useNavigate();
+  const nav = useNav();
 
   return (
     <>
@@ -26,7 +26,7 @@ export function WorkflowsList() {
               <div
                 key={w.id}
                 className="card clickable"
-                onClick={() => navigate(`/workflow/${w.id}`)}
+                onClick={() => nav.push(`/workflow/${w.id}`)}
               >
                 <div className="row between">
                   <div>
@@ -43,7 +43,7 @@ export function WorkflowsList() {
                       title="新建执行"
                       onClick={(e) => {
                         e.stopPropagation();
-                        navigate(`/new-execution/${w.id}`);
+                        nav.push(`/new-execution/${w.id}`);
                       }}
                     >
                       +

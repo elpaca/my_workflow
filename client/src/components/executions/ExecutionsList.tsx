@@ -17,13 +17,14 @@
  * 拖拽结束后可能触发的 click（仅"划出又划回原行松开"这种边界情形才会触发 click）。
  */
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { useNavigate } from "react-router-dom";
 import { useDeleteExecution, useExecutions, useWorkflows } from "@/api/hooks";
 import { ApiError } from "@/api/client";
 import { isActive } from "@/api/types";
 import { QueryState } from "@/components/common/QueryState";
 import { StatusBadge } from "@/components/common/StatusBadge";
+import { BackButton } from "@/components/common/BackButton";
 import { fmtTime } from "@/lib/format";
+import { useNav } from "@/lib/nav";
 import { STATUS_LABELS, wfDisplayName } from "@/lib/labels";
 import { useUiStore } from "@/store/ui";
 
@@ -32,7 +33,7 @@ export function ExecutionsList() {
   const setFilter = useUiStore((s) => s.setExecFilter);
   const pushToast = useUiStore((s) => s.pushToast);
   const confirm = useUiStore((s) => s.confirm);
-  const navigate = useNavigate();
+  const nav = useNav();
 
   const execParams: { workflow_id?: string; status?: string } = {};
   if (filter.workflow_id) execParams.workflow_id = filter.workflow_id;
@@ -160,7 +161,7 @@ export function ExecutionsList() {
       anchorIdRef.current = id;
       return;
     }
-    navigate(`/execution/${id}`);
+    nav.push(`/execution/${id}`);
   };
 
   // ---- 复选框事件（与行体独立，阻止冒泡以免触发拖拽/跳转）----
@@ -222,7 +223,10 @@ export function ExecutionsList() {
 
   return (
     <>
-      <h1>执行记录</h1>
+      <div className="row mb16" style={{ gap: 10, alignItems: "center" }}>
+        <BackButton />
+        <h1 style={{ margin: 0 }}>执行记录</h1>
+      </div>
       <div className="row mb16" style={{ gap: 12 }}>
         <select
           value={filter.workflow_id}

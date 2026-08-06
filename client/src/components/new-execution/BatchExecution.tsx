@@ -8,10 +8,10 @@
  * 因此无需手填标题；若工作流未配置模板则回退显示执行 id。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWorkflow, useWorkflows } from "@/api/hooks";
 import { ApiError, api } from "@/api/client";
+import { useCanBack, useNav } from "@/lib/nav";
 import { BackButton } from "@/components/common/BackButton";
 import { addHistoryBatch } from "@/lib/inputHistory";
 import { BatchInputsTable } from "./BatchInputsTable";
@@ -20,7 +20,8 @@ import { WorkflowSelect } from "./WorkflowSelect";
 import { useUiStore } from "@/store/ui";
 import type { CreateExecutionBody } from "@/api/types";
 
-/** 页头：返回按钮 + 标题（loading / error / 主表单共用）。 */
+/** 页头：标题（loading / error / 主表单共用）。新建执行可经侧栏二级项进入（无回退历史）
+ * 或从工作流详情/列表下钻进入（有回退历史）；左上角 BackButton 自动按是否有历史显隐。 */
 function NewExecHeader() {
   return (
     <div className="row mb16" style={{ gap: 10, alignItems: "center" }}>
@@ -31,7 +32,8 @@ function NewExecHeader() {
 }
 
 export function BatchExecution({ preselectWf }: { preselectWf: string | null }) {
-  const navigate = useNavigate();
+  const nav = useNav();
+  const canBack = useCanBack();
   const pushToast = useUiStore((s) => s.pushToast);
   const qc = useQueryClient();
   const { data: wfListData, isLoading, error } = useWorkflows();
@@ -143,7 +145,8 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
         "success",
         `成功创建 ${ok} 个执行${fail ? `，失败 ${fail} 个` : ""}`,
       );
-      navigate("/executions");
+      // 提交完成：跳到执行记录列表（重置链为 [工作流根, 执行记录]，不留已提交的表单页）。
+      nav.resetTo("/executions");
     } else {
       pushToast("error", `全部创建失败：${firstErr || "未知错误"}`);
     }
@@ -219,7 +222,7 @@ export function BatchExecution({ preselectWf }: { preselectWf: string | null }) 
           ? `创建中… (${progress.ok + progress.fail}/${progress.total})`
           : "创建并执行"}
       </button>{" "}
-      <button className="btn secondary" onClick={() => navigate("/workflows")}>
+      <button className="btn secondary" onClick={() => (canBack ? nav.back() : nav.resetTo("/workflows"))}>
         取消
       </button>
     </>

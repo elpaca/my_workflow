@@ -9,7 +9,7 @@
  *   - 无字幕视频提示
  */
 import { useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useBiliUserVideos,
@@ -18,6 +18,7 @@ import {
 import { api } from "@/api/client";
 import { BackButton } from "@/components/common/BackButton";
 import { QueryState } from "@/components/common/QueryState";
+import { useNav } from "@/lib/nav";
 import { useUiStore } from "@/store/ui";
 import type { BiliVideo, ExecutionState } from "@/api/types";
 
@@ -32,7 +33,7 @@ const SORT_LABELS: Record<SortOrder, string> = {
 
 export function UserVideos() {
   const { uid } = useParams();
-  const navigate = useNavigate();
+  const nav = useNav();
   const pushToast = useUiStore((s) => s.pushToast);
   const confirm = useUiStore((s) => s.confirm);
   const qc = useQueryClient();
@@ -244,7 +245,7 @@ export function UserVideos() {
               return converted ? (
                 <VideoCard
                   {...cardProps}
-                  onOpenExec={() => navigate(`/execution/${converted.id}`)}
+                  onOpenExec={() => nav.push(`/execution/${converted.id}`)}
                 />
               ) : (
                 <VideoCard {...cardProps} />

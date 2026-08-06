@@ -12,7 +12,6 @@
  *     用户可手动调节两者比例。
  */
 import { useLayoutEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   useCancelExecution,
   useDeleteExecution,
@@ -25,6 +24,7 @@ import { QueryState } from "@/components/common/QueryState";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { BackButton } from "@/components/common/BackButton";
 import { fmtTime } from "@/lib/format";
+import { useNav } from "@/lib/nav";
 import { useUiStore } from "@/store/ui";
 import { StageTimeline } from "./StageTimeline";
 import { CombinedLogViewer } from "./CombinedLogViewer";
@@ -41,7 +41,7 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 export function ExecutionDetail({ execId }: { execId: string }) {
-  const navigate = useNavigate();
+  const nav = useNav();
   const pushToast = useUiStore((s) => s.pushToast);
   const confirm = useUiStore((s) => s.confirm);
   const { data, isLoading, error } = useExecution(execId);
@@ -100,7 +100,8 @@ export function ExecutionDetail({ execId }: { execId: string }) {
       return;
     try {
       await deleteMut.mutateAsync(execId);
-      navigate("/executions");
+      // 删除后回到执行记录列表（重置链，避免回退到已删除的详情页）。
+      nav.resetTo("/executions");
     } catch (e) {
       pushToast("error", `删除失败：${e instanceof ApiError ? e.message : String(e)}`);
     }

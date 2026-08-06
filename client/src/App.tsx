@@ -5,6 +5,7 @@
  * 路由用 React Router，参数化的 workflow/execution id 经 useParams 取。
  */
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { NavSync } from "@/lib/nav";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { ServerConnectionMonitor } from "@/components/layout/ServerConnectionMonitor";
 import { Toasts } from "@/components/layout/Toasts";
@@ -38,6 +39,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <div className="drag-region" aria-hidden="true" />
+      <NavSync />
       <Sidebar />
       <main className="content">
         <Routes>

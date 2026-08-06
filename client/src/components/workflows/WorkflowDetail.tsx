@@ -8,9 +8,8 @@
  *
  * 顶部操作区：「新建执行」「编辑」「在 Finder 显示」「在 VS Code 打开」。
  */
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useUpdateWorkflow, useWorkflow } from "@/api/hooks";
+import { useEffect, useMemo, useState } from "react";
+import { useExecutions, useUpdateWorkflow, useWorkflow } from "@/api/hooks";
 import { api } from "@/api/client";
 import type {
   UpdateWorkflowBody,
@@ -22,7 +21,10 @@ import { toStageForm } from "@/api/types";
 import { useUiStore } from "@/store/ui";
 import { BackButton } from "@/components/common/BackButton";
 import { QueryState } from "@/components/common/QueryState";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { useNav } from "@/lib/nav";
 import { wfDisplayName } from "@/lib/labels";
+import { fmtTime } from "@/lib/format";
 import { WorkflowInputsEditor } from "./WorkflowInputsEditor";
 import { WorkflowStageEditor } from "./WorkflowStageEditor";
 
@@ -93,7 +95,7 @@ function toBody(state: WorkflowEditState): UpdateWorkflowBody {
 
 export function WorkflowDetail({ wfId }: { wfId: string }) {
   const { data, isLoading, error } = useWorkflow(wfId);
-  const navigate = useNavigate();
+  const nav = useNav();
   const updateMutation = useUpdateWorkflow();
   const pushToast = useUiStore((s) => s.pushToast);
   const confirm = useUiStore((s) => s.confirm);
@@ -219,7 +221,7 @@ export function WorkflowDetail({ wfId }: { wfId: string }) {
                       type="button"
                       className="wf-new-btn"
                       title="新建执行"
-                      onClick={() => navigate(`/new-execution/${wf.id}`)}
+                      onClick={() => nav.push(`/new-execution/${wf.id}`)}
                     >
                       +
                     </button>
@@ -288,6 +290,73 @@ function WorkflowReadonlyView({ wf }: { wf: WorkflowDetail }) {
           ))}
         </ul>
       </div>
+      <WorkflowExecutions wfId={wf.id} />
+    </>
+  );
+}
+
+/**
+ * 工作流详情页内的执行记录简表：展示该工作流最近若干执行（简单展示），
+ * 点击跳转到该工作流的执行记录列表页（按 workflow_id 筛选）。
+ */
+function WorkflowExecutions({ wfId }: { wfId: string }) {
+  const { data, isLoading, error } = useExecutions({ workflow_id: wfId });
+  const nav = useNav();
+  const setExecFilter = useUiStore((s) => s.setExecFilter);
+
+  const executions = useMemo(
+    () =>
+      [...(data?.executions ?? [])].sort((a, b) =>
+        b.created_at.localeCompare(a.created_at),
+      ),
+    [data],
+  );
+  const recent = executions.slice(0, 5);
+
+  const goToList = () => {
+    setExecFilter({ workflow_id: wfId, status: "" });
+    nav.push("/executions");
+  };
+
+  return (
+    <>
+      <div className="row between" style={{ alignItems: "baseline", marginBottom: 12 }}>
+        <h2 style={{ margin: 0 }}>执行记录</h2>
+        {executions.length > 0 && (
+          <button type="button" className="btn sm secondary" onClick={goToList}>
+            查看全部
+          </button>
+        )}
+      </div>
+      <QueryState
+        isLoading={isLoading}
+        error={error}
+        data={data}
+        empty={executions.length === 0}
+        emptyText="暂无执行记录"
+      >
+        {() => (
+          <div
+            className="card clickable"
+            style={{ padding: 0 }}
+            onClick={goToList}
+            title="查看该工作流的全部执行记录"
+          >
+            <ul className="wf-exec-list">
+              {recent.map((e) => (
+                <li key={e.id} className="wf-exec-item">
+                  <span className="wf-exec-title">{e.title || e.id}</span>
+                  <StatusBadge status={e.status} />
+                  <span className="muted wf-exec-time">{fmtTime(e.created_at)}</span>
+                </li>
+              ))}
+              {executions.length > recent.length && (
+                <li className="wf-exec-more muted">共 {executions.length} 条，点击查看全部</li>
+              )}
+            </ul>
+          </div>
+        )}
+      </QueryState>
     </>
   );
 }
