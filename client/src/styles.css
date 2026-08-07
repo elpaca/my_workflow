@@ -1400,7 +1400,9 @@ input[type="number"].concurrency-input { width: 80px; }
 
 /* ---- 鼠标拖动框选 ---- */
 .bili-video-grid.dragging,
-.bili-video-list.dragging {
+.bili-video-list.dragging,
+.bili-video-grid.dragging *,
+.bili-video-list.dragging * {
   user-select: none;
   -webkit-user-select: none;
 }
