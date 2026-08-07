@@ -67,6 +67,28 @@ export interface UserVideo {
   mid: number;
 }
 
+/** 关注关系属性位（attribute 字段）：0=未关注, 2=普通关注, 6=互相关注。特别关注由 special 字段标识。 */
+export type RelationAttribute = 0 | 2 | 6;
+
+/** 关注列表项（/x/relation/followings 的 list[]）。 */
+export interface Following {
+  mid: number;
+  uname: string;
+  face: string;
+  sign: string;
+  /** 关注属性：0=未关注, 2=普通关注, 6=互相关注。特别关注看 special 字段。 */
+  attribute: number;
+  /** 关注时间戳（秒）。 */
+  mtime: number;
+  /** 是否特别关注（1=是）。 */
+  special: number;
+  /** 分组标签 id（null=未分组）。 */
+  tag: number | null;
+  face_nft: number;
+  official_verify?: { type: number; desc: string };
+  vip?: { type: number; status: number; due_date: number; label?: { text?: string } };
+}
+
 /** 视频分 P（/x/web-interface/view 的 pages[]）。 */
 export interface VideoPage {
   cid: number;

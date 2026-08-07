@@ -305,6 +305,39 @@ export function useBiliUserVideos(
   });
 }
 
+/**
+ * 登录用户的关注列表。无限滚动分页。
+ * orderType: "attention"=最新关注（按关注时间倒序）, "default"=最常访问（bilibili 综合排序）。
+ */
+export function useBiliFollowings(
+  uid: number,
+  orderType: "attention" | "default",
+  enabled = true,
+) {
+  return useInfiniteQuery({
+    queryKey: ["bili", "followings", uid, orderType],
+    queryFn: async ({
+      pageParam,
+    }): Promise<{ total: number; list: import("./types").BiliFollowing[] }> => {
+      const res = await api.bili.getFollowings(uid, {
+        pn: pageParam,
+        ps: 50,
+        orderType,
+      });
+      if (!res.ok) throw new Error(res.error || "获取关注列表失败");
+      return { total: res.total ?? 0, list: res.list ?? [] };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, allPages, lastPageParam) => {
+      const loaded = allPages.reduce((s, p) => s + p.list.length, 0);
+      return loaded < lastPage.total ? lastPageParam + 1 : undefined;
+    },
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
 /** 从 Chrome 导入 cookie。 */
 export function useImportChromeCookie() {
   const qc = useQueryClient();

@@ -910,6 +910,80 @@ ipcMain.handle("bili:checkSubtitles", async (_event, bvids) => {
 });
 
 /**
+ * 获取登录用户的关注列表（关注了哪些 UP 主）。
+ * orderType: "attention"=按关注时间倒序, "default"=最常访问（bilibili 互动频率排序）。
+ */
+ipcMain.handle("bili:getFollowings", async (_event, uid, params) => {
+  try {
+    const p = params || {};
+    const res = await getBiliClient().user(Number(uid)).getFollowings({
+      pn: p.pn || 1,
+      ps: p.ps || 50,
+      orderType: p.orderType || "default",
+    });
+    // 规范化头像 URL
+    const list = res.list.map((f) => ({ ...f, face: fixImgUrl(f.face) }));
+    return { ok: true, total: res.total, list };
+  } catch (e) {
+    const msg = e && e.code === -101
+      ? "未登录或 cookie 失效，请重新获取 cookie"
+      : String((e && e.message) || e);
+    return { ok: false, error: msg, code: e.code };
+  }
+});
+
+/**
+ * 下载单个视频的字幕并保存为文件。批量与单条共用，保证错误隔离。
+ * 默认选中文 / AI 中文字幕。
+ * 返回 { bvid, title, success, subtitlePath?, lan?, lanDoc?, error? }
+ */
+async function downloadOneSubtitle(client, item) {
+  const { bvid, title } = item;
+  try {
+    const video = client.video(bvid);
+    // 不指定 lan，用 SDK 默认偏好（ai-zh > zh-CN > 其它中文 > 首条）
+    const dl = await bili.downloadSubtitle(video);
+    if (!dl) {
+      return { bvid, title, success: false, error: "该视频无字幕" };
+    }
+    // 保存为 JSON（含 body 数组 + title 字段，供 extract_text.py 解析标题）
+    const fileName = `${sanitizeFn(title || bvid)}.json`;
+    const filePath = path.join(BILI_SUBS_DIR, fileName);
+    const payload = JSON.stringify({
+      body: dl.content.body,
+      title: title || "",
+    });
+    fs.writeFileSync(filePath, payload, "utf8");
+    return {
+      bvid,
+      title,
+      success: true,
+      subtitlePath: filePath,
+      lan: dl.entry.lan,
+      lanDoc: dl.entry.lan_doc,
+    };
+  } catch (e) {
+    // 友好化常见错误：-404「啥都木有」通常是受限视频（充电专属/区域限制）
+    const msg = String((e && e.message) || e);
+    const friendly = e && e.code === -404
+      ? "视频受限，无法获取字幕"
+      : msg;
+    return { bvid, title, success: false, error: friendly };
+  }
+}
+
+/**
+ * 下载单个视频的字幕（供渲染层逐条调用以驱动进度条）。
+ * 返回 { ok, result }，result 始终含 success 字段（true/false）。
+ */
+ipcMain.handle("bili:downloadSubtitle", async (_event, item) => {
+  const client = getBiliClient();
+  fs.mkdirSync(BILI_SUBS_DIR, { recursive: true });
+  const result = await downloadOneSubtitle(client, item || {});
+  return { ok: true, result };
+});
+
+/**
  * 批量下载字幕并保存为文件，返回每条结果（含可传给工作流的 subtitle_path）。
  * 默认选中文 / AI 中文字幕。
  * 返回 [{ bvid, title, success, subtitlePath?, lan?, lanDoc?, error? }]
@@ -919,39 +993,7 @@ ipcMain.handle("bili:downloadSubtitles", async (_event, items) => {
   fs.mkdirSync(BILI_SUBS_DIR, { recursive: true });
   const results = [];
   for (const item of items || []) {
-    const { bvid, title } = item;
-    try {
-      const video = client.video(bvid);
-      // 不指定 lan，用 SDK 默认偏好（ai-zh > zh-CN > 其它中文 > 首条）
-      const dl = await bili.downloadSubtitle(video);
-      if (!dl) {
-        results.push({ bvid, title, success: false, error: "该视频无字幕" });
-        continue;
-      }
-      // 保存为 JSON（含 body 数组 + title 字段，供 extract_text.py 解析标题）
-      const fileName = `${sanitizeFn(title || bvid)}.json`;
-      const filePath = path.join(BILI_SUBS_DIR, fileName);
-      const payload = JSON.stringify({
-        body: dl.content.body,
-        title: title || "",
-      });
-      fs.writeFileSync(filePath, payload, "utf8");
-      results.push({
-        bvid,
-        title,
-        success: true,
-        subtitlePath: filePath,
-        lan: dl.entry.lan,
-        lanDoc: dl.entry.lan_doc,
-      });
-    } catch (e) {
-      // 友好化常见错误：-404「啥都木有」通常是受限视频（充电专属/区域限制）
-      const msg = String((e && e.message) || e);
-      const friendly = e && e.code === -404
-        ? "视频受限，无法获取字幕"
-        : msg;
-      results.push({ bvid, title, success: false, error: friendly });
-    }
+    results.push(await downloadOneSubtitle(client, item));
   }
   return { ok: true, results };
 });

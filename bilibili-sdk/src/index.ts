@@ -8,7 +8,7 @@
 
 export { Credential } from "./credential";
 export { HttpClient, type RequestOptions } from "./http";
-export { User, type SearchUsersResult, type UserVideosResult } from "./user";
+export { User, type SearchUsersResult, type UserVideosResult, type FollowingsResult } from "./user";
 export { Video, type SubtitleListResult } from "./video";
 export {
   downloadSubtitle,
@@ -33,6 +33,7 @@ export {
   type SearchedUser,
   type UserInfo,
   type UserVideo,
+  type Following,
   type VideoPage,
   type VideoInfo,
   type SubtitleEntry,

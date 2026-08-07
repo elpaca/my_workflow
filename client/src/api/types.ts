@@ -280,6 +280,20 @@ export interface BiliSubtitleResult {
   error?: string;
 }
 
+/** 关注列表项（登录用户关注了哪些 UP 主）。 */
+export interface BiliFollowing {
+  mid: number;
+  uname: string;
+  face: string;
+  sign: string;
+  /** 关注属性：0=未关注, 2=普通关注, 6=互相关注。特别关注看 special 字段。 */
+  attribute: number;
+  /** 关注时间戳（秒）。 */
+  mtime: number;
+  /** 是否特别关注（1=是）。 */
+  special: number;
+}
+
 /** 主进程 IPC 返回的信封。 */
 export interface BiliResult<T> {
   ok: boolean;
@@ -366,9 +380,23 @@ interface MyWorkflowApi {
       ok: boolean;
       results: Record<string, { hasSubtitle: boolean; count: number }>;
     }>;
+    /** 下载单个视频字幕（供渲染层逐条调用驱动进度条）。 */
+    downloadSubtitle: (
+      item: { bvid: string; title: string },
+    ) => Promise<{ ok: boolean; result: BiliSubtitleResult }>;
     downloadSubtitles: (
       items: { bvid: string; title: string }[],
     ) => Promise<{ ok: boolean; results: BiliSubtitleResult[] }>;
+    /** 获取登录用户关注列表。orderType: attention=按关注时间, default=最常访问。 */
+    getFollowings: (
+      uid: number,
+      params?: { pn?: number; ps?: number; orderType?: "attention" | "default" },
+    ) => Promise<{
+      ok: boolean;
+      error?: string;
+      total?: number;
+      list?: BiliFollowing[];
+    }>;
   };
 }
 

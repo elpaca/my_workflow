@@ -4,7 +4,10 @@
  * 功能：
  *   - 排序：发布时间 / 播放量 / 收藏
  *   - 视图：列表 / 网格（B站多列）切换
- *   - 多选后「导入字幕工作流」：批量下载中文字幕 -> 创建 subtitle_summary 执行
+ *   - 多选：点选 toggle + 鼠标拖动框选（Shift 追加）
+ *   - 多选后「导入字幕工作流」：逐个下载中文字幕 -> 创建 subtitle_summary 执行；
+ *     期间弹出进度对话框（下载 / 创建两阶段进度条）。
+ *   - 创建执行时传入 publish_date（投稿时间），写入产物元信息。
  *   - 已转换检测：查 subtitle_summary 工作的已完成执行，按标题匹配
  *   - 无字幕视频提示
  */
@@ -20,7 +23,9 @@ import { BackButton } from "@/components/common/BackButton";
 import { QueryState } from "@/components/common/QueryState";
 import { useNav } from "@/lib/nav";
 import { useUiStore } from "@/store/ui";
-import type { BiliVideo, ExecutionState } from "@/api/types";
+import { useDragSelect } from "./useDragSelect";
+import { ImportProgressDialog } from "./ImportProgressDialog";
+import type { BiliVideo, BiliSubtitleResult, ExecutionState } from "@/api/types";
 
 type ViewMode = "list" | "grid";
 type SortOrder = "pubdate" | "click" | "stow";
@@ -30,6 +35,21 @@ const SORT_LABELS: Record<SortOrder, string> = {
   click: "最多播放",
   stow: "最多收藏",
 };
+
+/** 导入进度状态（驱动 ImportProgressDialog）。 */
+export interface ImportProgress {
+  phase: "download" | "create" | "done";
+  /** 当前阶段已完成数。 */
+  current: number;
+  /** 当前阶段总数。 */
+  total: number;
+  /** 当前处理项标题。 */
+  detail: string;
+  created: number;
+  failed: number;
+  /** 无字幕（跳过创建执行）的数量。 */
+  skipped: number;
+}
 
 export function UserVideos() {
   const { uid } = useParams();
@@ -43,6 +63,20 @@ export function UserVideos() {
   const [view, setView] = useState<ViewMode>("grid");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+
+  // 框选：容器 ref + 当前选择镜像（供 shift 追加时取基准）
+  const gridRef = useRef<HTMLDivElement>(null);
+  const selectedRef = useRef(selected);
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+  const { dragRect, onMouseDown: onGridMouseDown } = useDragSelect({
+    containerRef: gridRef,
+    selectedRef,
+    setSelected,
+    cardSelector: "[data-id]",
+  });
 
   const videosQ = useBiliUserVideos(uidNum, order, uidNum > 0);
   const videos = useMemo(
@@ -118,32 +152,60 @@ export function UserVideos() {
     );
     if (!ok) return;
 
-    setImporting(true);
-    try {
-      // 1. 下载字幕（主进程完成，返回 subtitlePath）
-      const dlRes = await api.bili.downloadSubtitles(
-        picked.map((v) => ({ bvid: v.bvid, title: v.title })),
-      );
-      const okResults = dlRes.results.filter((r) => r.success);
-      const noSub = dlRes.results.filter((r) => !r.success);
+    // bvid -> 投稿时间（秒），用于写入执行 publish_date（修复“未知”问题）
+    const createdMap = new Map(picked.map((v) => [v.bvid, v.created]));
 
-      if (noSub.length > 0) {
-        pushToast(
-          "info",
-          `${noSub.length} 个视频无字幕：${noSub.map((r) => r.title.slice(0, 20)).join("、")}`,
+    setImporting(true);
+    setProgress({
+      phase: "download",
+      current: 0,
+      total: picked.length,
+      detail: "",
+      created: 0,
+      failed: 0,
+      skipped: 0,
+    });
+
+    try {
+      // 1. 逐个下载字幕（单条 IPC，驱动进度条）
+      const dlResults: BiliSubtitleResult[] = [];
+      for (let i = 0; i < picked.length; i++) {
+        const v = picked[i]!;
+        setProgress((p) =>
+          p ? { ...p, phase: "download", detail: v.title } : p,
         );
+        try {
+          const res = await api.bili.downloadSubtitle({ bvid: v.bvid, title: v.title });
+          if (res.ok && res.result) {
+            dlResults.push(res.result);
+          }
+        } catch (e) {
+          console.error("下载字幕失败", v.bvid, e);
+        }
+        setProgress((p) => (p ? { ...p, current: i + 1 } : p));
       }
+
+      const okResults = dlResults.filter((r) => r.success);
+      const skipped = dlResults.length - okResults.length;
 
       // 2. 逐个创建执行
       let created = 0;
       let failed = 0;
-      for (const r of okResults) {
+      setProgress((p) =>
+        p
+          ? { ...p, phase: "create", current: 0, total: okResults.length, detail: "" }
+          : p,
+      );
+      for (let i = 0; i < okResults.length; i++) {
+        const r = okResults[i]!;
+        setProgress((p) => (p ? { ...p, phase: "create", detail: r.title } : p));
         try {
           await api.createExecution({
             workflow: "subtitle_summary",
             inputs: {
               subtitle_path: r.subtitlePath!,
               up_name: upName,
+              publish_date: formatPublishDate(createdMap.get(r.bvid)),
             },
             // 不传 title：用 workflow 的 execution_title 模板渲染
             //（"{up_name} - {subtitle_path | stem}"），执行列表以此作显示名。
@@ -153,23 +215,47 @@ export function UserVideos() {
           failed++;
           console.error("创建执行失败", r.bvid, e);
         }
+        setProgress((p) => (p ? { ...p, current: i + 1 } : p));
       }
+
       qc.invalidateQueries({ queryKey: ["executions"] });
-      if (created > 0) {
-        pushToast(
-          "success",
-          `已创建 ${created} 个字幕摘要执行${failed ? `，${failed} 个失败` : ""}`,
-        );
-      } else if (okResults.length === 0) {
-        pushToast("error", "所选视频均无字幕");
-      } else {
-        pushToast("error", "创建执行失败");
-      }
-      setSelected(new Set());
+
+      // 完成：展示汇总，等用户点“关闭”
+      setProgress((p) =>
+        p
+          ? {
+              ...p,
+              phase: "done",
+              current: okResults.length,
+              created,
+              failed,
+              skipped,
+              detail: "",
+            }
+          : p,
+      );
     } catch (e) {
-      pushToast("error", `导入失败：${e instanceof Error ? e.message : String(e)}`);
+      // 兜底：未预期异常，转为完成态提示并允许关闭，避免卡死
+      pushToast(
+        "error",
+        `导入失败：${e instanceof Error ? e.message : String(e)}`,
+      );
+      setProgress((p) =>
+        p
+          ? { ...p, phase: "done", detail: "" }
+          : {
+              phase: "done",
+              current: 0,
+              total: 0,
+              detail: "",
+              created: 0,
+              failed: 0,
+              skipped: 0,
+            },
+      );
     } finally {
       setImporting(false);
+      setSelected(new Set());
     }
   };
 
@@ -256,7 +342,11 @@ export function UserVideos() {
       >
         {() => (
           <>
-            <div className={view === "grid" ? "bili-video-grid" : "bili-video-list"}>
+            <div
+              ref={gridRef}
+              className={`${view === "grid" ? "bili-video-grid" : "bili-video-list"}${dragRect ? " dragging" : ""}`}
+              onMouseDown={onGridMouseDown}
+            >
               {videos.map((v) => {
                 const converted = convertedMap.get(sanitizeFn(v.title));
                 const cardProps = {
@@ -280,6 +370,18 @@ export function UserVideos() {
                   <VideoCard {...cardProps} />
                 );
               })}
+              {/* 框选矩形叠加层 */}
+              {dragRect && (
+                <div
+                  className="drag-select-rect"
+                  style={{
+                    left: dragRect.left,
+                    top: dragRect.top,
+                    width: dragRect.width,
+                    height: dragRect.height,
+                  }}
+                />
+              )}
             </div>
             {hasNextPage && (
               <div ref={sentinelRef} className="load-more">
@@ -289,6 +391,13 @@ export function UserVideos() {
           </>
         )}
       </QueryState>
+
+      {progress && (
+        <ImportProgressDialog
+          progress={progress}
+          onClose={() => setProgress(null)}
+        />
+      )}
     </>
   );
 }
@@ -312,6 +421,7 @@ function VideoCard(props: {
     <div
       className={`bili-video-card ${view} ${selected ? "selected" : ""}`}
       onClick={props.onToggle}
+      data-id={v.bvid}
     >
       <div className="bili-video-cover">
         <img src={v.pic} alt={v.title} loading="lazy" />
@@ -367,4 +477,10 @@ function sanitizeFn(s: string): string {
 function fmtNum(n: number): string {
   if (n >= 10000) return (n / 10000).toFixed(1) + "万";
   return String(n);
+}
+
+/** 格式化投稿时间戳（秒）为日期字符串，供写入执行 publish_date。 */
+function formatPublishDate(created: number | undefined): string {
+  if (!created) return "未知";
+  return new Date(created * 1000).toLocaleDateString("zh-CN");
 }

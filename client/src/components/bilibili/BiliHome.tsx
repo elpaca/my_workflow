@@ -4,12 +4,12 @@
  * 两行布局：
  *   1. 未登录提示条（带「去设置」按钮，跳转设置页配置 cookie）
  *   2. 搜索框（用户名 / uid）
- *   3. 收藏 UP 主列表（头像 + 用户名，点击进投稿）
+ *   3. tab 切换：收藏 UP 主列表 / 关注列表（记忆上次打开的 tab）
  *
  * cookie 登录管理已迁至设置页面（BiliLoginSection）。未登录时本页提示去设置。
  * 搜索结果以浮层 / 内联列表展示，每项可收藏（星标）。
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   useBiliStatus,
   useToggleFavorite,
@@ -17,7 +17,12 @@ import {
 import { api } from "@/api/client";
 import { useNav } from "@/lib/nav";
 import { useUiStore } from "@/store/ui";
+import { FollowingsTab } from "./FollowingsTab";
 import type { BiliFavoriteUser, BiliSearchedUser } from "@/api/types";
+
+type HomeTab = "favorites" | "followings";
+
+const TAB_KEY = "bili.homeTab";
 
 export function BiliHome() {
   const nav = useNav();
@@ -27,6 +32,17 @@ export function BiliHome() {
   const [keyword, setKeyword] = useState("");
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<BiliSearchedUser[]>([]);
+  // 记忆上次打开的 tab（localStorage 持久化）
+  const [tab, setTab] = useState<HomeTab>(() =>
+    localStorage.getItem(TAB_KEY) === "followings" ? "followings" : "favorites",
+  );
+  useEffect(() => {
+    try {
+      localStorage.setItem(TAB_KEY, tab);
+    } catch {
+      /* 忽略写入失败 */
+    }
+  }, [tab]);
 
   const hasCookie = statusQ.data?.hasCookie ?? false;
   const favorites = statusQ.data?.favorites ?? [];
@@ -115,23 +131,42 @@ export function BiliHome() {
         </div>
       )}
 
-      {/* 收藏列表 */}
-      <div className="form-group">
-        <label>收藏的 UP 主</label>
-        {favorites.length === 0 ? (
-          <div className="empty">暂无收藏。搜索 UP 主后点击星标收藏。</div>
-        ) : (
-          <div className="bili-user-grid">
-            {favorites.map((u) => (
-              <FavUserCard
-                key={u.mid}
-                user={u}
-                onOpen={() => nav.push(`/bili/user/${u.mid}`)}
-              />
-            ))}
-          </div>
-        )}
+      {/* tab 切换：收藏 / 关注 */}
+      <div className="bili-tab-bar mb16">
+        <button
+          className={`bili-tab ${tab === "favorites" ? "active" : ""}`}
+          onClick={() => setTab("favorites")}
+        >
+          收藏的 UP 主{favorites.length > 0 ? `（${favorites.length}）` : ""}
+        </button>
+        <button
+          className={`bili-tab ${tab === "followings" ? "active" : ""}`}
+          onClick={() => setTab("followings")}
+        >
+          关注列表
+        </button>
       </div>
+
+      {tab === "followings" ? (
+        <FollowingsTab />
+      ) : (
+        /* 收藏列表 */
+        <div className="form-group">
+          {favorites.length === 0 ? (
+            <div className="empty">暂无收藏。搜索 UP 主后点击星标收藏。</div>
+          ) : (
+            <div className="bili-user-grid">
+              {favorites.map((u) => (
+                <FavUserCard
+                  key={u.mid}
+                  user={u}
+                  onOpen={() => nav.push(`/bili/user/${u.mid}`)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }

@@ -178,7 +178,13 @@ export const api = {
       params?: { pn?: number; ps?: number; order?: string },
     ) => window.api.bili.getUserVideos(uid, params),
     checkSubtitles: (bvids: string[]) => window.api.bili.checkSubtitles(bvids),
+    downloadSubtitle: (item: { bvid: string; title: string }) =>
+      window.api.bili.downloadSubtitle(item),
     downloadSubtitles: (items: { bvid: string; title: string }[]) =>
       window.api.bili.downloadSubtitles(items),
+    getFollowings: (
+      uid: number,
+      params?: { pn?: number; ps?: number; orderType?: "attention" | "default" },
+    ) => window.api.bili.getFollowings(uid, params),
   },
 };

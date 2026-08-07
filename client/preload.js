@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld("api", {
     getUserInfo: (uid) => ipcRenderer.invoke("bili:getUserInfo", uid),
     getUserVideos: (uid, params) => ipcRenderer.invoke("bili:getUserVideos", uid, params),
     checkSubtitles: (bvids) => ipcRenderer.invoke("bili:checkSubtitles", bvids),
+    downloadSubtitle: (item) => ipcRenderer.invoke("bili:downloadSubtitle", item),
     downloadSubtitles: (items) => ipcRenderer.invoke("bili:downloadSubtitles", items),
+    getFollowings: (uid, params) => ipcRenderer.invoke("bili:getFollowings", uid, params),
   },
 });

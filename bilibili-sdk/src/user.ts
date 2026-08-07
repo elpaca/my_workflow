@@ -16,6 +16,7 @@ import type {
   UserVideo,
   VideoOrder,
   UserSearchOrder,
+  Following,
 } from "./types";
 
 /**
@@ -49,6 +50,14 @@ export interface SearchUsersResult {
 /** 投稿视频列表结果。 */
 export interface UserVideosResult {
   videos: UserVideo[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** 关注列表结果。 */
+export interface FollowingsResult {
+  list: Following[];
   total: number;
   page: number;
   pageSize: number;
@@ -176,6 +185,57 @@ export class User {
     const total = data.page?.count ?? 0;
     return {
       videos,
+      total,
+      page: pn,
+      pageSize: ps,
+    };
+  }
+
+  /**
+   * 获取用户的关注列表（即该用户关注了哪些 UP 主）。
+   *
+   * orderType 排序语义（与 bilibili 网页端「关注」页一致）：
+   *   - "attention"：「最新关注」，按关注时间倒序（最新关注在前）
+   *   - "default"：「最常访问」，bilibili 依据近期互动综合排序
+   *
+   * 需要登录（SESSDATA）。WBI 签名以防 -403。
+   * @param opts.pn 页码（1-based）
+   * @param opts.ps 页大小（默认 50，该端点最大约 50）
+   * @param opts.orderType 排序方式
+   */
+  async getFollowings(
+    opts: {
+      pn?: number;
+      ps?: number;
+      orderType?: "attention" | "default";
+    } = {},
+  ): Promise<FollowingsResult> {
+    const pn = opts.pn ?? 1;
+    const ps = opts.ps ?? 50;
+    const params: Record<string, unknown> = {
+      vmid: this.uid,
+      ps,
+      pn,
+    };
+    if (opts.orderType === "attention") {
+      params["order_type"] = "attention";
+    }
+
+    const data = (await this.client.request({
+      url: "https://api.bilibili.com/x/relation/followings",
+      method: "GET",
+      params,
+      wbi: true,
+      verify: true,
+    })) as { list?: Following[]; total?: number; total_relate?: number };
+
+    const list = (data.list ?? []).map((f) => ({
+      ...f,
+      face: normalizeBiliUrl(f.face),
+    }));
+    const total = data.total ?? data.total_relate ?? list.length;
+    return {
+      list,
       total,
       page: pn,
       pageSize: ps,
