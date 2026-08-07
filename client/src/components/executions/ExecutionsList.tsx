@@ -17,7 +17,12 @@
  * 拖拽结束后可能触发的 click（仅"划出又划回原行松开"这种边界情形才会触发 click）。
  */
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { useDeleteExecution, useExecutions, useWorkflows } from "@/api/hooks";
+import {
+  useDeleteExecution,
+  useExecutions,
+  useResumeExecution,
+  useWorkflows,
+} from "@/api/hooks";
 import { ApiError } from "@/api/client";
 import { isActive } from "@/api/types";
 import { QueryState } from "@/components/common/QueryState";
@@ -41,6 +46,7 @@ export function ExecutionsList() {
   const execQ = useExecutions(execParams, { pollWhenActive: 3000 });
   const wfQ = useWorkflows();
   const deleteMut = useDeleteExecution();
+  const resumeMut = useResumeExecution();
 
   const executions = useMemo(() => execQ.data?.executions ?? [], [execQ.data]);
   const ids = useMemo(() => executions.map((e) => e.id), [executions]);
@@ -52,6 +58,7 @@ export function ExecutionsList() {
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [resuming, setResuming] = useState(false);
   // shift/范围选择的锚点行 id；拖拽起始行也作为锚点。
   const anchorIdRef = useRef<string | null>(null);
   // 拖拽进行中抑制随后的 click 跳转（仅同一行内回拖释放会触发 click）。
@@ -103,6 +110,12 @@ export function ExecutionsList() {
       }).length,
     [selected, execMap],
   );
+
+  // 选中项是否全部为失败执行（failed）--满足时才显示"继续"按钮。
+  // cancelled 不算"失败"（与状态文案一致：failed=失败，cancelled=已取消）。
+  const allFailed =
+    selected.size > 0 &&
+    [...selected].every((id) => execMap.get(id)?.status === "failed");
 
   // [lo, hi] 闭区间 → Set
   const rangeSet = (a: number, b: number): Set<string> => {
@@ -221,6 +234,47 @@ export function ExecutionsList() {
     }
   };
 
+  // 继续失败的执行：对每个选中执行，找到第一个 failed/cancelled 环节，
+  // 从该环节重跑（复用原工作目录，保留已完成环节的上下文与产物）。
+  // 与详情页"重跑"行为一致，只是批量执行并自动定位失败环节。
+  const onResume = async () => {
+    const targets = [...selected]
+      .map((id) => {
+        const e = execMap.get(id);
+        if (!e) return null;
+        const failedStage = e.stages.find(
+          (s) => s.status === "failed" || s.status === "cancelled",
+        );
+        if (!failedStage) return null;
+        return { id, fromStage: failedStage.id };
+      })
+      .filter((x): x is { id: string; fromStage: string } => x !== null);
+
+    if (targets.length === 0) {
+      pushToast("error", "未能确定失败环节，无法继续");
+      return;
+    }
+    const msg = `确认继续 ${targets.length} 项失败执行？将从各自的失败环节重新运行（复用原工作目录，保留已完成环节的上下文与产物）。`;
+    if (!(await confirm(msg, true))) return;
+    setResuming(true);
+    try {
+      const results = await Promise.allSettled(
+        targets.map((t) =>
+          resumeMut.mutateAsync({ execId: t.id, fromStage: t.fromStage }),
+        ),
+      );
+      const ok = results.filter((r) => r.status === "fulfilled").length;
+      const fail = results.length - ok;
+      if (fail === 0) pushToast("success", `已继续 ${ok} 项`);
+      else pushToast("error", `成功继续 ${ok} 项，${fail} 项失败`);
+      setSelected(new Set());
+    } catch (e) {
+      pushToast("error", `继续失败：${e instanceof ApiError ? e.message : String(e)}`);
+    } finally {
+      setResuming(false);
+    }
+  };
+
   return (
     <>
       <div className="row mb16" style={{ gap: 10, alignItems: "center" }}>
@@ -269,14 +323,23 @@ export function ExecutionsList() {
             <button
               className="btn secondary sm"
               onClick={() => setSelected(new Set())}
-              disabled={deleting}
+              disabled={deleting || resuming}
             >
               取消选择
             </button>
+            {allFailed && (
+              <button
+                className="btn sm"
+                onClick={onResume}
+                disabled={resuming || deleting}
+              >
+                {resuming ? "继续中…" : "继续"}
+              </button>
+            )}
             <button
               className="btn danger sm"
               onClick={onDelete}
-              disabled={deleting}
+              disabled={deleting || resuming}
             >
               {deleting ? "删除中…" : `删除 (${selected.size})`}
             </button>
