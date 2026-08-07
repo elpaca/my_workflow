@@ -4,8 +4,10 @@
  * 布局：侧栏 + 内容区。全局 Toast / ConfirmDialog / 服务器连接监测挂在顶层。
  * 路由用 React Router，参数化的 workflow/execution id 经 useParams 取。
  */
+import { useRef } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { NavSync } from "@/lib/nav";
+import { useScrollRestoration } from "@/lib/useScrollRestoration";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { ServerConnectionMonitor } from "@/components/layout/ServerConnectionMonitor";
 import { Toasts } from "@/components/layout/Toasts";
@@ -39,12 +41,14 @@ function ExecutionDetailRoute() {
 }
 
 export default function App() {
+  const contentRef = useRef<HTMLElement>(null);
+  useScrollRestoration(contentRef);
   return (
     <div className="app-shell">
       <div className="drag-region" aria-hidden="true" />
       <NavSync />
       <Sidebar />
-      <main className="content">
+      <main className="content" ref={contentRef}>
         <Routes>
           <Route path="/" element={<Navigate to="/workflows" replace />} />
           <Route path="/workflows" element={<WorkflowsList />} />
