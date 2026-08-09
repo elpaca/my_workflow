@@ -1,7 +1,7 @@
 name: 字幕摘要
 description: |
   B站长视频字幕摘要示例工作流。
-  输入：subtitle_path（json/ass 字幕文件路径）、up_name、publish_date（投稿时间，写入产物元信息供参考新旧）。
+  输入：subtitle_path（json/ass/srt 字幕文件路径）、up_name、publish_date（投稿时间，写入产物元信息供参考新旧）。
   产物写入 ~/video_summaries/{raw,summary,abstract}/<up>/<title>.md。
 version: "1.0"
 # 执行显示名模板：UP主 + 字幕文件名（去后缀），用作执行列表中的可辨识名称。
@@ -10,7 +10,7 @@ version: "1.0"
 execution_title: "${{ up_name }} - ${{ subtitle_path | stem }}"
 inputs:
   - key: subtitle_path
-    description: json/ass 字幕文件路径
+    description: json/ass/srt 字幕文件路径
   - key: up_name
     value: 未知UP主
     description: UP主名称（用于产物路径归类；字幕路径里推导不出来，需显式传入）
@@ -22,7 +22,7 @@ stages:
     name: 提取纯文本
     type: script
     script: extract_text.py
-    description: 解析字幕（json/ass），输出每句一行的 extracted.txt；up_name 取输入参数、title 推导，更新 context.json
+    description: 解析字幕（json/ass/srt），输出每句一行的 extracted.txt；up_name 取输入参数、title 推导，更新 context.json
   - id: raw_record
     name: 原始对话记录
     type: agent

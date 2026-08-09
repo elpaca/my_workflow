@@ -3,7 +3,7 @@
 
 在工作流中执行，cwd 即 work/。步骤：
 1. 读取 work/context.json，取 subtitle_path。
-2. 解析字幕（.json 的 B站 body 数组 / .ass 的 Dialogue 行）。
+2. 解析字幕（.json 的 B站 body 数组 / .ass 的 Dialogue 行 / .srt 时间码块）。
 3. 输出 extracted.txt（每句一行）。
 4. up_name 取输入参数（空则兜底"未知UP主"）；title 从同名 .meta.json /
    字幕内元数据 / 文件名推导。
@@ -75,6 +75,8 @@ def _parse_subtitle(sub_file: Path) -> list[str]:
         return _parse_json(sub_file)
     if ext == ".ass":
         return _parse_ass(sub_file)
+    if ext == ".srt":
+        return _parse_srt(sub_file)
     # 兜底：按行读
     print(f"WARNING: 未知字幕格式 {ext}，按纯文本读取", file=sys.stderr)
     return [
@@ -137,6 +139,59 @@ def _parse_ass(sub_file: Path) -> list[str]:
             if text:
                 lines.append(text)
     return lines
+
+
+_SRT_TIMECODE = re.compile(
+    r"^\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}"
+)
+_HTML_TAG = re.compile(r"<[^>]+>")
+
+
+def _parse_srt(sub_file: Path) -> list[str]:
+    """解析 .srt 字幕。
+
+    按时间码块切分：每条字幕 = 序号(可忽略) + 时间码行 + 一到多行文本；
+    相邻字幕间以空行分隔，也兼容无空行的非标文件（遇新时间码即切块）。
+    文本行去 HTML 标签（<i>、<font> 等），块内多行以空格合并为一句。
+    """
+    lines: list[str] = []
+    raw_lines = sub_file.read_text(
+        encoding="utf-8-sig", errors="replace"
+    ).splitlines()
+    buf: list[str] = []
+    in_block = False
+    for i, raw in enumerate(raw_lines):
+        stripped = raw.strip()
+        if not stripped:
+            _flush_srt_block(buf, lines)
+            buf = []
+            in_block = False
+            continue
+        if _SRT_TIMECODE.match(stripped):
+            # 新时间码：结束前一块
+            _flush_srt_block(buf, lines)
+            buf = []
+            in_block = True
+            continue
+        if in_block:
+            # 兼容无空行分隔的非标文件：纯数字序号后紧跟时间码 -> 新块开始
+            nxt = raw_lines[i + 1].strip() if i + 1 < len(raw_lines) else ""
+            if stripped.isdigit() and _SRT_TIMECODE.match(nxt):
+                _flush_srt_block(buf, lines)
+                buf = []
+                in_block = False
+                continue
+            buf.append(stripped)
+    _flush_srt_block(buf, lines)
+    return lines
+
+
+def _flush_srt_block(buf: list[str], out: list[str]) -> None:
+    if not buf:
+        return
+    text = _HTML_TAG.sub("", " ".join(buf)).strip()
+    if text:
+        out.append(text)
 
 
 # ---------------------------------------------------------------------------
