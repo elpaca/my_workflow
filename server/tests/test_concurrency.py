@@ -14,6 +14,8 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
 from app.config import Config
 from app.execution_manager import ExecutionManager
 from app.settings import UserSettings
@@ -24,6 +26,16 @@ SLEEP = 0.5
 PARALLEL_MAX = 1.0  # 5x0.5s in parallel must finish well under this
 THROTTLED_MIN = 1.0  # 5x0.5s with cap=2 -> ~1.5s -> at least 2 waves
 THROTTLED_MAX = 2.5
+
+
+@pytest.fixture(autouse=True)
+def fast_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """stage 经登录 shell 启动（见 ``_login_shell_cmd``）。
+
+    测试换用 /bin/sh：避免加载开发者本机的 ~/.zshrc（nvm/conda 等
+    初始化数百毫秒），否则计时断言会被 rc 文件开销打破。
+    """
+    monkeypatch.setenv("SHELL", "/bin/sh")
 
 
 def _make_config(tmp_path: Path) -> Config:

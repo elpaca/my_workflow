@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import time
@@ -514,20 +515,31 @@ class ExecutionManager:
         # start_new_session=True puts the subprocess in its own process group
         # so cancel can kill the whole tree (bash -c spawns children like
         # `sleep`/`pi` that would otherwise survive a SIGTERM to bash alone).
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(work_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env=self._clean_env(),
-            start_new_session=True,
-            # Large tool outputs (e.g. reading a big file) come back as a single
-            # JSON line. The default 64KB StreamReader limit would raise
-            # ValueError("Separator is found, but chunk is longer than limit")
-            # and kill the reader, leaving the stage hanging forever even after
-            # the subprocess exits successfully. Raise it generously.
-            limit=64 * 1024 * 1024,
-        )
+        spawn_cmd = self._login_shell_cmd(cmd)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *spawn_cmd,
+                cwd=str(work_dir),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env=self._clean_env(),
+                start_new_session=True,
+                # Large tool outputs (e.g. reading a big file) come back as a single
+                # JSON line. The default 64KB StreamReader limit would raise
+                # ValueError("Separator is found, but chunk is longer than limit")
+                # and kill the reader, leaving the stage hanging forever even after
+                # the subprocess exits successfully. Raise it generously.
+                limit=64 * 1024 * 1024,
+            )
+        except FileNotFoundError as e:
+            # 例如 SHELL 指向不存在的 shell；127 对应 shell "command not found"
+            # 的惯例退出码，避免落入外层 "exit code -1" 的含糊报错。
+            raise StageExecutionError(
+                stage.id,
+                127,
+                "",
+                message=f"Stage {stage.id!r} failed to start {spawn_cmd[0]!r}: {e}",
+            ) from e
         self._procs[exec_id] = proc
 
         tail_lines: list[str] = []
@@ -810,14 +822,32 @@ class ExecutionManager:
                 proc.send_signal(sig)
 
     @staticmethod
+    def _login_shell_cmd(cmd: list[str]) -> list[str]:
+        """将 stage 命令包进登录 shell 执行。
+
+        服务端可能由 GUI App / launchd 拉起，环境是 launchd 的最小 PATH
+        （缺少 ~/.local/bin、nvm 等用户自装工具目录），直接 spawn 会导致
+        ``uv``/``pi`` 等命令 FileNotFoundError。统一经 ``$SHELL -l -i -c``
+        运行：加载 /etc/zprofile、~/.zprofile、~/.zshrc 后，stage 获得
+        与用户在终端手动运行完全一致的环境（PATH、API key 等）。
+
+        - ``-c`` 语义下退出码透传；
+        - ``-i`` 且无 tty 时 job control 自动关闭，子命令留在同一进程组，
+          ``os.killpg`` 取消依然有效。
+        """
+        shell = os.environ.get("SHELL") or "/bin/zsh"
+        return [shell, "-l", "-i", "-c", shlex.join(cmd)]
+
+    @staticmethod
     def _clean_env() -> dict[str, str]:
         """Return a clean environment for subprocesses.
 
         The server itself usually runs inside a uv-managed venv; leaking
         ``VIRTUAL_ENV`` / ``PYTHONPATH`` / ``UV_*`` into a workflow's own
-        ``uv run`` would pollute or break that project's environment. We keep
-        the OS-default PATH (so ``uv``/``pi`` are still found) and only strip
-        the Python-venv-specific variables.
+        ``uv run`` would pollute or break that project's environment. PATH is
+        kept as-is (stages run via a login shell, see ``_login_shell_cmd``,
+        which rebuilds PATH from the shell init files); only the
+        Python-venv-specific variables are stripped.
         """
         env = {k: v for k, v in os.environ.items()}
         for key in (

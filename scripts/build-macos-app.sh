@@ -20,7 +20,8 @@
 #
 # 说明：
 #   - 打包后的 app 自带 Python 服务端，用户无需安装 uv/Python；
-#     但「执行工作流」的 stage 子进程（uv run / pi）仍依赖用户机器上的 uv/pi。
+#     stage 子进程经登录 shell（$SHELL -l -i -c）启动，只要 uv/pi 在用户
+#     终端 PATH 里（~/.zshrc 等 shell 初始化文件加载后）即可找到。
 #   - 未做代码签名/公证：本机构建可直接运行；分发他人时接收方需执行
 #     `xattr -cr /Applications/MyWorkflow.app` 去掉隔离属性后才能启动。
 #

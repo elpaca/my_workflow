@@ -65,8 +65,13 @@ class StageExecutionError(MyWorkflowError):
     status_code = 500
     code = "stage_execution_error"
 
-    def __init__(self, stage_id: str, returncode: int, tail: str) -> None:
-        super().__init__(f"Stage {stage_id!r} failed with exit code {returncode}")
+    def __init__(
+        self, stage_id: str, returncode: int, tail: str, message: str | None = None
+    ) -> None:
+        # message 可覆盖默认的 "failed with exit code" 文案（例如进程根本
+        # 没能启动时，退出码毫无信息量）。
+        default = f"Stage {stage_id!r} failed with exit code {returncode}"
+        super().__init__(message if message is not None else default)
         self.stage_id = stage_id
         self.returncode = returncode
         self.tail = tail
