@@ -20,7 +20,9 @@ server/          # Python 服务端 (FastAPI + uvicorn, asyncio 单事件循环)
     errors.py            # 异常层级 -> HTTP 映射
   tests/                 # pytest
 client/          # Electron 客户端 (React 18 + TS + Vite)
-  main.js / preload.js   # 主进程: 探测/拉起服务端 + HTTP/SSE 代理
+  main.js / preload.js   # 主进程: 探测/拉起服务端 (打包模式直接运行内置 Python) + HTTP/SSE 代理 + 托盘常驻
+  electron-builder.yml  # macOS 打包配置 (服务端经 extraResources 随 app 分发)
+  scripts/gen-icons.mjs  # 生成应用/托盘图标 (纯 Node, 无依赖)
   src/
     App.tsx              # 路由表 (hash 模式)
     api/                 # client.ts (fetch 封装) / hooks.ts (TanStack Query) / useLogStream.ts (SSE)
@@ -29,7 +31,8 @@ client/          # Electron 客户端 (React 18 + TS + Vite)
     lib/                 # nav / format / labels / inputHistory
 bilibili-sdk/    # 独立 TS SDK (Node 18+ 原生 fetch), 仅 client 依赖
 samples/workflows/  # 内置示例 subtitle_summary (安装脚本拷到 ~/.my_workflow/workflows/)
-scripts/install.sh    # 拷贝示例工作流 + 可选 launchd 开机自启
+scripts/install.sh        # 拷贝示例工作流 + 可选 launchd 开机自启
+scripts/build-macos-app.sh # macOS 一键打包 (服务端 Python 运行时随 app 分发)
 ```
 
 ## 运行时路径 (用户家目录, 不在仓库内)
@@ -67,6 +70,10 @@ cd bilibili-sdk && npm run typecheck
 # 示例工作流安装
 scripts/install.sh              # 拷贝 samples -> ~/.my_workflow/workflows/
 scripts/install.sh --launch     # 同上 + 安装 launchd 开机自启
+
+# macOS 打包 (服务端 Python 运行时随 app 分发, 免安装 uv/Python)
+scripts/build-macos-app.sh      # 产物: client/release/MyWorkflow-<ver>-arm64.dmg
+SKIP_SERVER_DIST=1 scripts/build-macos-app.sh   # 调试打包流程时跳过 server-dist 重组装
 ```
 
 ## 关键架构不变量 (改动前务必理解)
@@ -77,6 +84,7 @@ scripts/install.sh --launch     # 同上 + 安装 launchd 开机自启
 4. **状态权威在内存** (`ExecutionManager._executions`), 每次变更原子写 `state.json` (临时文件 + `os.replace`)。`context.json` 同样原子写。服务端重启时扫描 executions, 把 running/pending 标记为 failed。
 5. **路径一律 `pathlib.Path`**, 禁止字符串拼接。文件读取 API 须校验 path 不越界 `executions/{id}/` (防 `..`)。
 6. **客户端不直接发 HTTP**: 经 `preload.js` 主进程代理 (规避 CORS/mixed-content)。服务端状态走 TanStack Query, UI 状态走 Zustand, 路由 hash 模式且自维护双板块历史链 (`store/nav.ts`)。
+7. **macOS 打包** (`scripts/build-macos-app.sh` + `client/electron-builder.yml`): 服务端打包为 `extraResources/server-dist/` (可重定位 CPython 3.12 + `uv pip install --target` 依赖 + 源码), 打包后经 `process.resourcesPath` 定位, `PYTHONPATH` 注入依赖 (服务端派生子进程时会剥离, 不污染工作流环境); 关窗隐藏到托盘后台常驻, 单实例锁; 未签名/公证, 分发时接收方需 `xattr -cr` 去隔离属性。
 
 ## 编码约定
 

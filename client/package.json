@@ -1,7 +1,9 @@
 {
   "name": "my-workflow-client",
+  "productName": "MyWorkflow",
   "version": "0.2.0",
   "description": "MyWorkflow Electron client",
+  "author": "MyWorkflow",
   "main": "main.js",
   "scripts": {
     "dev": "concurrently -k -n vite,electron -c cyan,green \"vite\" \"wait-on tcp:5173 && electron . --dev\"",
@@ -10,7 +12,9 @@
     "build": "vite build",
     "start": "vite build && electron .",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src --ext .ts,.tsx"
+    "lint": "eslint src --ext .ts,.tsx",
+    "icons": "node scripts/gen-icons.mjs",
+    "dist:mac": "npm run build && npm run icons && electron-builder --mac"
   },
   "dependencies": {
     "@myworkflow/bilibili-sdk": "file:../bilibili-sdk",
@@ -28,6 +32,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.0",
     "electron": "^43.2.0",
+    "electron-builder": "^26.15.3",
     "eslint": "^9.16.0",
     "eslint-plugin-react-hooks": "^5.1.0",
     "eslint-plugin-react-refresh": "^0.4.16",

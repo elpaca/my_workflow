@@ -16,3 +16,8 @@ dist/
 
 # Local runtime (should never be committed)
 # (these live under ~/.my_workflow anyway)
+
+# macOS 打包产物
+client/server-dist/
+client/release/
+client/build/

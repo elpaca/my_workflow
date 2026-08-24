@@ -2,16 +2,20 @@
  * main.js - Electron 主进程
  *
  * 职责：
- *   1. 探测服务器（GET /api/health），失败则用 uv 拉起服务器，轮询最多 30s。
+ *   1. 探测服务器（GET /api/health），失败则拉起服务器，轮询最多 30s。
+ *      - 开发模式：`uv run --project ../server python -m app`（依赖源码目录）。
+ *      - 打包模式：直接运行随 app 分发的 Python（Resources/server-dist，
+ *        依赖经 PYTHONPATH 注入），用户无需安装 uv/Python。
  *   2. 记录是否由本进程拉起服务器；退出时回收（仅本进程拉起的才 kill）。
  *   3. 创建 BrowserWindow；代理渲染层的 HTTP / SSE 请求（规避 CORS、
  *      mixed-content、EventSource 限制）。
- *   4. macOS：window-all-closed 仅隐藏，保留服务器常驻。
+ *   4. 托盘常驻：关闭窗口 = 隐藏到托盘后台运行（服务端保持在线），
+ *      托盘菜单 / Dock 点击可唤起窗口；单实例锁防重复启动。
  *   5. 按开发/生产加载渲染层（dev: Vite dev server @ 5173；prod: dist/renderer），
  *      并在 onHeadersReceived 动态注入 CSP（dev 放开 ws 以支持 HMR）。
  */
 
-const { app, BrowserWindow, Menu, ipcMain, shell, session, nativeTheme } = require("electron");
+const { app, BrowserWindow, Menu, Tray, nativeImage, dialog, ipcMain, shell, session, nativeTheme } = require("electron");
 const path = require("node:path");
 const http = require("node:http");
 const fs = require("node:fs");
@@ -28,14 +32,31 @@ const BASE_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
 const DEV = process.argv.includes("--dev");
 const DEV_SERVER_URL = "http://127.0.0.1:5173";
 
-// Resolve the server directory (../server relative to this file)
-const SERVER_DIR = path.resolve(__dirname, "..", "server");
+// ---------------------------------------------------------------------------
+// 运行模式与服务器位置
+// ---------------------------------------------------------------------------
+
+// 打包后的 app（electron-builder）：服务端随 app 分发于
+//   MyWorkflow.app/Contents/Resources/server-dist/
+//     ├─ python/          可重定位 CPython 3.12（uv 的 python-build-standalone）
+//     ├─ site-packages/   服务端依赖（构建时 uv pip install --target）
+//     └─ app/             服务端源码（`python -m app` 直接运行，cwd 即此目录）
+// 开发模式：源码仓库的 ../server，经 `uv run` 拉起。
+const IS_PACKAGED = app.isPackaged;
+const SERVER_DIST_DIR = IS_PACKAGED ? path.join(process.resourcesPath, "server-dist") : null;
+const DEV_SERVER_DIR = path.resolve(__dirname, "..", "server");
+
+// 运行时根（与服务端一致：MY_WORKFLOW_HOME 或 ~/.my_workflow）
+const MW_HOME = process.env.MY_WORKFLOW_HOME || path.join(require("node:os").homedir(), ".my_workflow");
 
 let mainWindow = null;
 let serverProc = null;
 let serverStartedByUs = false;
-// 服务器连接状态（驱动菜单栏状态项标签；由 probeServer 轮询更新）。
+// 服务器连接状态（驱动菜单栏/托盘状态项标签；由 probeServer 轮询更新）。
 let serverRunning = false;
+// 托盘句柄与真正退出标记：关窗默认隐藏到托盘，置 true 后放行 close
+let tray = null;
+let isQuitting = false;
 
 // ---------------------------------------------------------------------------
 // Server lifecycle
@@ -74,24 +95,60 @@ async function probeServer() {
 }
 
 function spawnServer() {
-  const uv = findUv();
-  console.log(`[main] launching server: uv run --project ${SERVER_DIR} python -m app`);
-  serverProc = spawn(
-    uv,
-    ["run", "--project", SERVER_DIR, "python", "-m", "app"],
-    {
-      cwd: SERVER_DIR,
+  if (IS_PACKAGED) {
+    // 打包模式：直接运行随 app 分发的 Python，依赖经 PYTHONPATH 注入。
+    // （服务端派生工作流子进程时会主动剥离 PYTHONPATH，不会污染用户环境）
+    const pythonBin = path.join(SERVER_DIST_DIR, "python", "bin", "python3.12");
+    console.log(`[main] launching bundled server: ${pythonBin} -m app`);
+    const env = {
+      ...process.env,
+      MY_WORKFLOW_HOST: SERVER_HOST,
+      MY_WORKFLOW_PORT: String(SERVER_PORT),
+      PYTHONPATH: path.join(SERVER_DIST_DIR, "site-packages"),
+    };
+    delete env.PYTHONHOME; // 用户终端可能残留，会破坏独立 Python 的路径定位
+    serverProc = spawn(pythonBin, ["-m", "app"], {
+      cwd: SERVER_DIST_DIR,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, MY_WORKFLOW_HOST: SERVER_HOST, MY_WORKFLOW_PORT: String(SERVER_PORT) },
-    }
-  );
-  serverProc.stdout.on("data", (d) => process.stderr.write(`[server] ${d}`));
-  serverProc.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
+      env,
+    });
+  } else {
+    const uv = findUv();
+    console.log(`[main] launching server: uv run --project ${DEV_SERVER_DIR} python -m app`);
+    serverProc = spawn(
+      uv,
+      ["run", "--project", DEV_SERVER_DIR, "python", "-m", "app"],
+      {
+        cwd: DEV_SERVER_DIR,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, MY_WORKFLOW_HOST: SERVER_HOST, MY_WORKFLOW_PORT: String(SERVER_PORT) },
+      }
+    );
+  }
+  serverProc.stdout.on("data", onServerOutput);
+  serverProc.stderr.on("data", onServerOutput);
   serverProc.on("exit", (code) => {
     console.log(`[main] server process exited with code ${code}`);
     serverProc = null;
   });
   serverStartedByUs = true;
+}
+
+/**
+ * 服务端 stdout/stderr：转发到主进程 stderr；打包模式下追加落盘
+ * （~/.my_workflow/logs/server-stdout.log），便于无控制台时排查问题。
+ */
+function onServerOutput(data) {
+  process.stderr.write(`[server] ${data}`);
+  if (IS_PACKAGED) {
+    try {
+      const logsDir = path.join(MW_HOME, "logs");
+      fs.mkdirSync(logsDir, { recursive: true });
+      fs.appendFileSync(path.join(logsDir, "server-stdout.log"), data);
+    } catch {
+      /* 落盘失败不影响运行 */
+    }
+  }
 }
 
 function findUv() {
@@ -427,8 +484,8 @@ function openSettings() {
 }
 
 /**
- * 周期性探测服务器，连接状态翻转时重建菜单更新状态项。
- * 菜单栏状态项由此驱动；渲染层的 toast 提示由 ServerConnectionMonitor 独立负责。
+ * 周期性探测服务器，连接状态翻转时重建菜单/托盘更新状态项。
+ * 菜单栏与托盘状态项由此驱动；渲染层的 toast 提示由 ServerConnectionMonitor 独立负责。
  */
 function startStatusPoller() {
   setInterval(async () => {
@@ -436,8 +493,53 @@ function startStatusPoller() {
     if (up !== serverRunning) {
       serverRunning = up;
       buildMenu();
+      refreshTrayMenu();
     }
   }, 5000);
+}
+
+// ---------------------------------------------------------------------------
+// Tray（托盘常驻）
+// ---------------------------------------------------------------------------
+
+/**
+ * 创建托盘图标。关闭窗口后 app 隐藏到托盘继续后台运行（服务端保持在线），
+ * 经托盘菜单、点击图标或 Dock 恢复窗口；「退出」结束 app 与服务端。
+ */
+function createTray() {
+  const icon = nativeImage.createFromPath(path.join(__dirname, "build", "trayTemplate.png"));
+  icon.setTemplateImage(true);
+  tray = new Tray(icon);
+  tray.setToolTip("MyWorkflow");
+  tray.setContextMenu(buildTrayMenu());
+  // macOS：点击托盘图标直接唤起主窗口
+  tray.on("click", () => showMainWindow());
+}
+
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    { label: serverStatusLabel(), enabled: false },
+    { type: "separator" },
+    { label: "显示主窗口", click: () => showMainWindow() },
+    { label: "重启服务器", click: () => restartFromMenu() },
+    { type: "separator" },
+    { label: "退出 MyWorkflow", click: () => app.quit() },
+  ]);
+}
+
+/** 连接状态变化时刷新托盘菜单（由 startStatusPoller 驱动）。 */
+function refreshTrayMenu() {
+  if (tray) tray.setContextMenu(buildTrayMenu());
+}
+
+/** 显示主窗口：已存在则 show+focus（托盘/Dock/二次启动唤起），否则新建。 */
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 // ---------------------------------------------------------------------------
@@ -481,6 +583,14 @@ function createWindow() {
     return { action: "deny" };
   });
 
+  // 关窗 = 隐藏到托盘后台常驻；真正退出走 before-quit（Cmd+Q / 托盘「退出」）
+  mainWindow.on("close", (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
@@ -490,51 +600,69 @@ function createWindow() {
 // App lifecycle
 // ---------------------------------------------------------------------------
 
-app.whenReady().then(async () => {
-  installCsp();
-  try {
-    await ensureServer();
-  } catch (err) {
-    console.error("[main]", err.message);
-  }
-  serverRunning = await probeServer();
-  buildMenu();
-  startStatusPoller();
-  createWindow();
+// 单实例锁：已运行时再次启动只聚焦既有窗口（托盘常驻场景下常见）
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => showMainWindow());
 
-  // 系统明暗切换时同步非 macOS 平台的窗口背景色；
-  // macOS 下侧栏 vibrancy 与 CSS prefers-color-scheme 会自动跟随。
-  nativeTheme.on("changed", () => {
-    if (mainWindow && !mainWindow.isDestroyed() && process.platform !== "darwin") {
-      mainWindow.setBackgroundColor(
-        nativeTheme.shouldUseDarkColors ? "#1c1c1e" : "#f5f5f7",
-      );
+  app.whenReady().then(async () => {
+    installCsp();
+    try {
+      await ensureServer();
+    } catch (err) {
+      console.error("[main]", err.message);
+      // 打包模式下用户看不到控制台，弹窗提示启动失败
+      if (IS_PACKAGED) {
+        dialog.showErrorBox("服务器启动失败", String(err?.message || err));
+      }
+    }
+    serverRunning = await probeServer();
+    buildMenu();
+    createTray();
+    startStatusPoller();
+    createWindow();
+
+    // 系统明暗切换时同步非 macOS 平台的窗口背景色；
+    // macOS 下侧栏 vibrancy 与 CSS prefers-color-scheme 会自动跟随。
+    nativeTheme.on("changed", () => {
+      if (mainWindow && !mainWindow.isDestroyed() && process.platform !== "darwin") {
+        mainWindow.setBackgroundColor(
+          nativeTheme.shouldUseDarkColors ? "#1c1c1e" : "#f5f5f7",
+        );
+      }
+    });
+
+    // macOS：点击 Dock 图标时唤起主窗口
+    app.on("activate", () => showMainWindow());
+  });
+
+  // 关闭全部窗口不退出：托盘常驻、服务端继续后台运行
+  app.on("window-all-closed", () => {
+    /* 后台常驻，不退出；退出请用 Cmd+Q 或托盘菜单 */
+  });
+
+  app.on("before-quit", () => {
+    isQuitting = true;
+    // Dev mode: keep server alive so client restarts are fast.
+    if (DEV) {
+      console.log("[main] dev mode: keeping server alive");
+      return;
+    }
+    // 打包模式：服务端随 app 一同关闭（仅回收本进程拉起的；外部启动的不动）
+    if (serverProc && serverStartedByUs) {
+      console.log("[main] stopping server process on quit");
+      serverProc.kill();
     }
   });
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  // 兑底：主进程退出时确保服务端收到 SIGTERM（uvicorn 优雅关停）
+  process.on("exit", () => {
+    if (serverProc && serverStartedByUs) {
+      try { serverProc.kill(); } catch {}
+    }
   });
-});
-
-// macOS: keep server alive when all windows closed
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") {
-    app.quit();
-  }
-});
-
-app.on("before-quit", () => {
-  // Dev mode: keep server alive so client restarts are fast.
-  if (DEV) {
-    console.log("[main] dev mode: keeping server alive");
-    return;
-  }
-  if (serverProc && serverStartedByUs) {
-    console.log("[main] stopping server process on quit");
-    serverProc.kill();
-  }
-});
+}
 
 // ---------------------------------------------------------------------------
 // IPC handlers
@@ -671,8 +799,6 @@ function findExecutable(name) {
 // Bilibili 集成（SDK 调用 + cookie / 收藏持久化）
 // ---------------------------------------------------------------------------
 
-/** 运行时根（与服务端一致：MY_WORKFLOW_HOME 或 ~/.my_workflow）。 */
-const MW_HOME = process.env.MY_WORKFLOW_HOME || path.join(require("node:os").homedir(), ".my_workflow");
 const BILI_FILE = path.join(MW_HOME, "bilibili.json");
 const BILI_SUBS_DIR = path.join(MW_HOME, "bilibili_subtitles");
 

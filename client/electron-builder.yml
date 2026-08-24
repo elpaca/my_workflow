@@ -1,0 +1,45 @@
+# electron-builder 配置 - macOS 打包
+#
+# 用法：由 scripts/build-macos-app.sh 一键完成（先组装 server-dist 再打包），
+#   也可在 client/ 下手动执行：npm run dist:mac
+# 产物：client/release/MyWorkflow-<version>-arm64.dmg（及未打包的 mac-arm64/MyWorkflow.app）
+#
+# 服务端随 app 分发：server-dist/（Python 运行时 + 依赖 + 源码）经 extraResources
+# 放入 Contents/Resources/，主进程经 process.resourcesPath 访问（见 main.js）。
+
+appId: com.myworkflow.desktop
+productName: MyWorkflow
+
+directories:
+  output: release
+  buildResources: build
+
+# 应用代码（node_modules 生产依赖与 package.json 会自动打入 asar）
+files:
+  - main.js
+  - preload.js
+  - dist/renderer/**
+  - build/trayTemplate.png
+  - build/trayTemplate@2x.png
+
+asar: true
+# 托盘图标解包为实体文件（nativeImage 从 asar 路径读取时自动重定向）
+asarUnpack:
+  - "build/trayTemplate*.png"
+
+# 打包的服务端（构建时由 scripts/build-macos-app.sh 生成 client/server-dist/）
+extraResources:
+  - from: server-dist
+    to: server-dist
+
+mac:
+  category: public.app-category.productivity
+  icon: build/icon.png
+  # 本地构建跳过签名/公证（分发他人时接收方需 `xattr -cr MyWorkflow.app` 去隔离属性）
+  identity: null
+  target:
+    - dmg
+
+dmg:
+  title: MyWorkflow ${version}
+  artifactName: MyWorkflow-${version}-${arch}.dmg
