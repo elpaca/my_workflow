@@ -484,8 +484,8 @@ function openSettings() {
 }
 
 /**
- * 周期性探测服务器，连接状态翻转时重建菜单/托盘更新状态项。
- * 菜单栏与托盘状态项由此驱动；渲染层的 toast 提示由 ServerConnectionMonitor 独立负责。
+ * 周期性探测服务器，连接状态翻转时重建菜单栏状态项。
+ * 菜单栏状态项由此驱动；渲染层的 toast 提示由 ServerConnectionMonitor 独立负责。
  */
 function startStatusPoller() {
   setInterval(async () => {
@@ -493,7 +493,6 @@ function startStatusPoller() {
     if (up !== serverRunning) {
       serverRunning = up;
       buildMenu();
-      refreshTrayMenu();
     }
   }, 5000);
 }
@@ -511,25 +510,18 @@ function createTray() {
   icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip("MyWorkflow");
-  tray.setContextMenu(buildTrayMenu());
-  // macOS：点击托盘图标直接唤起主窗口
+  // macOS：左键点击图标只唤起主窗口（不弹菜单），右键才弹出下拉菜单
   tray.on("click", () => showMainWindow());
+  tray.on("right-click", () => tray.popUpContextMenu(buildTrayMenu()));
 }
 
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
-    { label: serverStatusLabel(), enabled: false },
-    { type: "separator" },
     { label: "显示主窗口", click: () => showMainWindow() },
     { label: "重启服务器", click: () => restartFromMenu() },
     { type: "separator" },
     { label: "退出 MyWorkflow", click: () => app.quit() },
   ]);
-}
-
-/** 连接状态变化时刷新托盘菜单（由 startStatusPoller 驱动）。 */
-function refreshTrayMenu() {
-  if (tray) tray.setContextMenu(buildTrayMenu());
 }
 
 /** 显示主窗口：已存在则 show+focus（托盘/Dock/二次启动唤起），否则新建。 */

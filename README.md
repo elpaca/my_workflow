@@ -1,7 +1,6 @@
 # MyWorkflow
 
 本地通用工作流编排与执行引擎。Python 服务端 + Electron 客户端。
-详见 [docs/design.md](docs/design.md)。
 
 ## 目录结构
 
@@ -11,8 +10,7 @@ my_workflow/
 │   └── app/     # config / models / context / workflow_manager / execution_manager / api
 ├── client/      # Electron 客户端 (React + TS + Vite, hash 路由)
 ├── samples/     # 示例工作流 subtitle_summary
-├── scripts/     # install.sh (拷贝示例工作流 + launchd 安装)
-└── docs/        # 设计文档
+└── scripts/     # install.sh (拷贝示例工作流 + launchd 安装)
 ```
 
 ## 快速开始
@@ -52,6 +50,13 @@ npm run lint        # eslint src
 
 ```bash
 cd server && uv run python -m app
+```
+
+### 4. macOS app 打包
+
+```bash
+scripts/build-macos-app.sh
+# 产物：client/release/MyWorkflow-<version>-arm64.dmg
 ```
 
 ## 核心概念
